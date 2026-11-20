@@ -1,7 +1,7 @@
 (function(){var K='sc_consent',b=document.getElementById('cc');if(!b)return;
 function get(){try{return localStorage.getItem(K);}catch(e){return null;}}
 function set(v){try{localStorage.setItem(K,v);}catch(e){}}
-function show(){b.hidden=false;var a=document.getElementById('cc-accept');if(a)a.focus();}
+function show(){b.hidden=false;var a=document.getElementById('cc-accept');if(a)a.focus({preventScroll:true});}
 function hide(){b.hidden=true;}
 document.getElementById('cc-accept').addEventListener('click',function(){set('granted');hide();if(window.scLoadGA)window.scLoadGA();});
 document.getElementById('cc-reject').addEventListener('click',function(){var was=get()==='granted';set('denied');hide();

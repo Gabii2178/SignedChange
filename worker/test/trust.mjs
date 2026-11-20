@@ -8,6 +8,7 @@ const O = 'https://signedchange-app.surge.sh';
 const SECRET = 'trust-test-secret';
 const res = [];
 const t = (n, ok) => { res.push(!!ok); console.log((ok ? 'PASS ' : 'FAIL ') + n); };
+const FX_NOW = Date.parse('2026-11-12T00:00:00.000Z');
 const FRESH = { amount: 1, base: 'USD', date: '2026-11-09', rates: { EUR: 0.92, GBP: 0.78, CAD: 1.38, AUD: 1.52, INR: 83.5, ZAR: 18.1 } };
 const STALE = { amount: 1, base: 'USD', date: '2020-01-01', rates: { EUR: 0.9, GBP: 0.7 } };
 
@@ -23,7 +24,7 @@ function mf(fetchMock, extra = {}) {
     scriptPath: 'dist/worker.js', modules: true, kvNamespaces: ['PAYMENTS'],
     durableObjects: { GIFT_LOCK: 'GiftLock' },
     fetchMock,
-    bindings: { SITE_ORIGIN: O, RECEIVER_EMAIL: 'termschange@gmail.com', PRICE: '49.00', SUB_PRICE: '9.00', CURRENCY: 'USD', PAYPAL_VERIFY_URL: 'http://127.0.0.1:1/', TOKEN_SECRET: SECRET, ...extra },
+    bindings: { SITE_ORIGIN: O, RECEIVER_EMAIL: 'termschange@gmail.com', PRICE: '49.00', SUB_PRICE: '9.00', CURRENCY: 'USD', PAYPAL_VERIFY_URL: 'http://127.0.0.1:1/', TOKEN_SECRET: SECRET, FX_NOW: String(FX_NOW), ...extra },
   });
 }
 const J = async r => { try { return await r.json(); } catch { return {}; } };
@@ -103,12 +104,12 @@ t('invited signing still needs no account (' + guest.status + ')', guest.status 
 
 const kvLive = await live.getKVNamespace('PAYMENTS');
 const saved = JSON.parse(await kvLive.get('fx:ecb:v1'));
-saved.fetchedAt = Date.now() - 7 * 3600 * 1000;
+saved.fetchedAt = FX_NOW - 7 * 3600 * 1000;
 await kvLive.put('fx:ecb:v1', JSON.stringify(saved));
 const fallback = await J(await req(live, '/fx/rates'));
 t('a failed refresh uses the last rate and keeps its date', fallback.ok === true && fallback.fallback === true && fallback.date === '2026-11-09' && fallback.stale === false);
 saved.date = '2020-01-01';
-saved.fetchedAt = Date.now() - 7 * 3600 * 1000;
+saved.fetchedAt = FX_NOW - 7 * 3600 * 1000;
 await kvLive.put('fx:ecb:v1', JSON.stringify(saved));
 const tooOld = await J(await req(live, '/fx/rates'));
 t('a stale saved rate is not presented as current', tooOld.ok === false && tooOld.stale === true && tooOld.date === '2020-01-01' && tooOld.rates == null);

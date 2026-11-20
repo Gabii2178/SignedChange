@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { spawn } from 'node:child_process';
+import { chdir } from 'node:process';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { Miniflare } = require('../../worker/node_modules/miniflare');
@@ -14,8 +15,9 @@ const root = new URL('../..', import.meta.url).pathname;
 const art = '/opt/cursor/artifacts';
 mkdirSync(art, { recursive: true });
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
+chdir(join(root, 'worker'));
 const mf = new Miniflare({
-  scriptPath: join(root, 'worker/dist/worker.js'),
+  scriptPath: 'dist/worker.js',
   modules: true,
   kvNamespaces: ['PAYMENTS'],
   durableObjects: { GIFT_LOCK: 'GiftLock' },
@@ -27,6 +29,7 @@ const mf = new Miniflare({
     CURRENCY: 'USD',
     PAYPAL_VERIFY_URL: 'http://127.0.0.1:9/',
     TOKEN_SECRET: 'trust-browser',
+    FX_NOW: String(Date.parse('2026-11-12T00:00:00.000Z')),
     FX_STUB: JSON.stringify({ amount: 1, base: 'USD', date: '2026-11-09', rates: { EUR: 0.92, GBP: 0.78, CAD: 1.38, AUD: 1.52, INR: 83.5, ZAR: 18.1 } }),
   },
 });

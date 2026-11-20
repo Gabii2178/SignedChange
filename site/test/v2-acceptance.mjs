@@ -23,6 +23,7 @@ vm.runInContext(readFileSync(join(site, 'i18n/fr.js'), 'utf8'), context);
 const en = context.window.SC_MESSAGES.en;
 const fr = context.window.SC_MESSAGES.fr;
 t('French signing-sheet labels exist and are not copies of the English chrome', ['sign.row.changeInc', 'sign.row.breakdown', 'sign.co', 'sign.by', 'sign.row.change'].every(key => en[key] && fr[key] && fr[key] !== en[key]));
+t('cookie accept focus does not scroll the page', readFileSync(join(site, 'consent.js'), 'utf8').includes('a.focus({preventScroll:true})'));
 
 const PORT = 8775;
 const ORIGIN = `http://127.0.0.1:${PORT}`;

@@ -829,11 +829,6 @@ async function authoritativeDoc(env, id) {
   if (!(await fingerprintsMatch(env, doc))) return { status: 409, error: 'This document failed its integrity check.' };
   return { doc, lifeStatus: gate.terminalStatus || doc.status };
 }
-export async function docAccess(req, url, env) {
-  const d = url.searchParams.get('d'); if (!ID.test(d || '')) return null;
-  const doc = await env.PAYMENTS.get('doc:' + d, 'json'); if (!doc) return null;
-  return await canReadDoc(req, url, env, doc) ? doc : null;
-}
 export async function pdfResponse(req, url, env, h) {
   const d = url.searchParams.get('d'); if (!ID.test(d || '')) return json({ ok: false, error: 'Not found.' }, 404, h);
   const view = await authoritativeDoc(env, d);

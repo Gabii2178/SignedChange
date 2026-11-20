@@ -41,6 +41,14 @@ export function calendarDate(value) {
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
   return date.getTime();
 }
+function clock(env) {
+  const raw = env && env.FX_NOW;
+  if (raw != null && String(raw) !== '') {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return Date.now();
+}
 function isStaleDate(date, now) {
   const n = calendarDate(date);
   return n == null || now - n > MAX_AGE_MS;
@@ -127,7 +135,7 @@ export async function suggest(req, env, h) {
 }
 
 export async function rates(req, env, h) {
-  const loaded = await loadRates(env);
+  const loaded = await loadRates(env, clock(env));
   if (!loaded.ok) return json({ ok: false, error: loaded.error, source: loaded.source || SOURCE, date: loaded.date || null, stale: !!loaded.stale }, loaded.error === 'stale' ? 200 : 503, h);
   return json({
     ok: true,
