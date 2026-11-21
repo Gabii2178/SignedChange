@@ -32,3 +32,9 @@ Object.assign(window.SC_EXACT.fr, {
   "Existing key": "Clé existante",
   "Claim this key": "Rattacher cette clé"
 });
+Object.assign(window.SC_EXACT.fr, {
+  "Other sign-in": "Autre connexion",
+  "Google": "Google",
+  "Apple": "Apple",
+  "Microsoft": "Microsoft"
+});

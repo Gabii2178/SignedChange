@@ -106,7 +106,7 @@ export async function login(req, env, h) {
   return json({ ok: true, session: session.token, expires: new Date(session.exp).toISOString() }, 200, h);
 }
 
-async function createSession(env, acct, req) {
+export async function createSession(env, acct, req) {
   const id = rand(18), secret = rand(32);
   const exp = Date.now() + SESSION_MS;
   const rec = { acct, sh: await sha256hex('sess-v1:' + secret), exp, created: new Date().toISOString(), ua: String(req.headers.get('User-Agent') || '').slice(0, 160) };

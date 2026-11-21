@@ -17,7 +17,7 @@ The owner named “SignedChange Master Product and Technology Plan” and “Sig
 | Generic auth errors | IMPLEMENTED, TESTED | Same error for unknown and wrong password. Repeat registration matches the first response. |
 | Claim existing bearer account | IMPLEMENTED, INTEGRATED, TESTED | Old account id and document stay. Wrong key and a second verified email do not take the documents. The old key stops after a successful claim. |
 | Invited signing without an account | IMPLEMENTED, INTEGRATED, TESTED | `accounts.mjs` and `access.mjs` |
-| Google, Apple, Microsoft sign-in | NOT IMPLEMENTED | Next milestone. No client IDs are in the repo. |
+| Google, Apple, Microsoft sign-in | IMPLEMENTED, TESTED, PARTIALLY IMPLEMENTED | Callback checks run against a local fixture in `worker/test/oauth.mjs`. Without client credentials the preview shows configuration pending and does not call the provider. Real provider login is NOT IMPLEMENTED until the owner supplies credentials. |
 | Administrator dashboard | NOT IMPLEMENTED | `worker/src/ops/` is not imported by `worker/src/index.js`. Not read in this milestone. |
 | Proposed pricing on the live page | NOT IMPLEMENTED | `site/pricing.html` still shows $9 and $49 lifetime. |
 | PDF 503 on the preview | NOT IMPLEMENTED | The t277u failure is not fixed in this milestone. |

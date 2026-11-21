@@ -1,6 +1,7 @@
 // SignedChange worker: PayPal IPN (lifetime + monthly subscription) -> KV, accounts, documents, remote signing, server-side PDF.
 import * as D from './docs.js';
 import * as Accounts from './accounts.js';
+import * as Oauth from './oauth.js';
 import * as FX from './fx.js';
 import * as IDV from './identity.js';
 import * as PP from './paypal-rest.js';
@@ -217,6 +218,8 @@ export default {
       if (P === '/account/forgot' && req.method === 'POST') { if (rateLimited('forgot:' + ip, 5)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return Accounts.forgot(req, env, h); }
       if (P === '/account/reset' && req.method === 'POST') { if (rateLimited('reset:' + ip, 8)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return Accounts.reset(req, env, h); }
       if (P === '/account/verify' && req.method === 'POST') { if (rateLimited('ver:' + ip, 8)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return Accounts.verify(req, env, h); }
+      if (P === '/account/oauth/providers' && req.method === 'GET') return Oauth.providers(env, h);
+      { const om = /^\/account\/oauth\/(google|apple|microsoft)\/(start|callback)$/.exec(P); if (om) { if (rateLimited('oauth:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return om[2] === 'start' ? Oauth.start(req, env, h, om[1]) : Oauth.callback(req, env, h, om[1]); } }
       const session = await Accounts.readSession(env, req);
       const acct = session || await D.auth(req, env);
       if (!acct) {
