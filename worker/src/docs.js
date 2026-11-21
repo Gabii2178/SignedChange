@@ -1300,7 +1300,10 @@ export async function me(env, acct, h, url) {
     if (!d || d.acct !== acct.id) continue;
     docs.push(listRow(d));
   }
+  const rawAcct = await env.PAYMENTS.get('acct:' + acct.id, 'json');
   const out = { ok: true, pro, used, freeLeft: pro ? null : Math.max(0, FREE_DOCS - used), docs };
+  if (rawAcct && rawAcct.email) { out.email = rawAcct.email; out.emailVerified = !!rawAcct.emailVerified; }
+  out.hasPassword = !!(rawAcct && rawAcct.ph);
   if (!listed.list_complete && listed.cursor) out.nextCursor = encodeCursor(acct.id, limit, listed.cursor);
   return json(out, 200, h);
 }

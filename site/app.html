@@ -244,7 +244,35 @@
 
 <section id="view-account" class="view" hidden>
   <h1 data-i18n="app.accountH">Account</h1>
-  <p>This browser’s private key is the account. There is no password and no profile. SignedChange cannot reset a lost key.</p>
+  <p data-i18n="auth.lead">Use an email and password, or the private key already on this device. Someone invited to sign still does not need an account.</p>
+  <div id="authCard" class="card">
+    <h2 data-i18n="auth.title">Email account</h2>
+    <p>
+      <button type="button" class="btn secondary" id="authModeRegister" data-i18n="auth.register">Create account</button>
+      <button type="button" class="btn secondary" id="authModeLogin" data-i18n="auth.login">Log in</button>
+      <button type="button" class="btn ghost" id="authModeForgot" data-i18n="auth.forgot">Forgot password</button>
+    </p>
+    <label for="authEmail" data-i18n="auth.email">Email</label>
+    <input id="authEmail" type="email" autocomplete="username" maxlength="190">
+    <label for="authPassword" data-i18n="auth.password">Password</label>
+    <input id="authPassword" type="password" autocomplete="current-password" maxlength="200">
+    <label for="authToken" data-i18n="auth.token">Confirmation or reset code</label>
+    <input id="authToken" autocomplete="one-time-code" maxlength="80">
+    <p>
+      <button type="button" class="btn" id="authSubmit" data-i18n="auth.register">Create account</button>
+      <button type="button" class="btn secondary" id="authVerify" data-i18n="auth.verify">Confirm email</button>
+      <button type="button" class="btn secondary" id="authReset" data-i18n="auth.reset">Set a new password</button>
+    </p>
+    <p id="authMsg" class="msg" role="status"></p>
+    <h3 data-i18n="auth.sessions">Sessions on this account</h3>
+    <ul id="authSessions"></ul>
+    <h3 data-i18n="auth.claimTitle">Claim an existing key</h3>
+    <p class="help" data-i18n="auth.claimHelp">Paste the key from this device or another browser. Documents stay on that account. The key stops working only after the claim succeeds.</p>
+    <label for="authLegacy" data-i18n="auth.legacy">Existing key</label>
+    <input id="authLegacy" autocomplete="off" spellcheck="false">
+    <button type="button" class="btn secondary" id="authClaim" data-i18n="auth.claim">Claim this key</button>
+    <p id="authClaimMsg" class="msg" role="status"></p>
+  </div>
   <div id="buy" class="card">
     <div id="plans">
       <h2>Go Pro – unlimited documents</h2>

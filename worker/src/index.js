@@ -1,5 +1,6 @@
 // SignedChange worker: PayPal IPN (lifetime + monthly subscription) -> KV, accounts, documents, remote signing, server-side PDF.
 import * as D from './docs.js';
+import * as Accounts from './accounts.js';
 import * as FX from './fx.js';
 import * as IDV from './identity.js';
 import * as PP from './paypal-rest.js';
@@ -208,15 +209,25 @@ export default {
       if (P === '/doc/status' && req.method === 'GET') return D.docStatus(req, url, env, h, ip);
       if (P === '/doc/decline' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.declineDoc(req, env, h, ip, ipHash); }
       if (P === '/doc/templates' && req.method === 'GET') return D.templateCatalogue(req, env, h);
-      if (P === '/doc/counter' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); const who = await D.auth(req, env); if (!who && (req.headers.get('Authorization') || '').startsWith('Bearer ') && D.noteAuthFailure(ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.counterDoc(req, env, h, who); }
-      if (P === '/doc/history' && req.method === 'GET') { const who = await D.auth(req, env); if (!who && (req.headers.get('Authorization') || '').startsWith('Bearer ') && D.noteAuthFailure(ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.historyDoc(req, url, env, h, who); }
+      if (P === '/doc/counter' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); const who = (await Accounts.readSession(env, req)) || await D.auth(req, env); if (!who && (req.headers.get('Authorization') || '').startsWith('Bearer ') && D.noteAuthFailure(ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.counterDoc(req, env, h, who); }
+      if (P === '/doc/history' && req.method === 'GET') { const who = (await Accounts.readSession(env, req)) || await D.auth(req, env); if (!who && (req.headers.get('Authorization') || '').startsWith('Bearer ') && D.noteAuthFailure(ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.historyDoc(req, url, env, h, who); }
       if (P === '/doc/verify' && req.method === 'GET') { if (rateLimited('vf:' + ip, 30)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.verifyDoc(url, env, h); }
-      const acct = await D.auth(req, env);
+      if (P === '/account/register' && req.method === 'POST') { if (rateLimited('reg:' + ip, 5)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return Accounts.register(req, env, h); }
+      if (P === '/account/login' && req.method === 'POST') { if (rateLimited('login:' + ip, 8)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return Accounts.login(req, env, h); }
+      if (P === '/account/forgot' && req.method === 'POST') { if (rateLimited('forgot:' + ip, 5)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return Accounts.forgot(req, env, h); }
+      if (P === '/account/reset' && req.method === 'POST') { if (rateLimited('reset:' + ip, 8)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return Accounts.reset(req, env, h); }
+      if (P === '/account/verify' && req.method === 'POST') { if (rateLimited('ver:' + ip, 8)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return Accounts.verify(req, env, h); }
+      const session = await Accounts.readSession(env, req);
+      const acct = session || await D.auth(req, env);
       if (!acct) {
         if ((req.headers.get('Authorization') || '').startsWith('Bearer ') && D.noteAuthFailure(ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h);
         return json({ ok: false, error: 'auth' }, 401, h);
       }
       if (P === '/account/me' && req.method === 'GET') return D.me(env, acct, h, url);
+      if (P === '/account/logout' && req.method === 'POST') return Accounts.logout(req, env, h, acct.session);
+      if (P === '/account/sessions' && req.method === 'GET') return Accounts.sessions(env, h, acct);
+      if (P === '/account/session/revoke' && req.method === 'POST') return Accounts.revokeSession(req, env, h, acct);
+      if (P === '/account/claim' && req.method === 'POST') return Accounts.claim(req, env, h, acct);
       if (P === '/account/identity' && req.method === 'GET') return IDV.read(env, acct, h);
       if (P === '/account/identity/start' && req.method === 'POST') return IDV.start(req, env, acct, h);
       if (P === '/account/link' && req.method === 'POST') { if (rateLimited('l:' + ip, 10)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return linkToken(req, env, h, acct); }

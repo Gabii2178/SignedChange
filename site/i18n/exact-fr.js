@@ -14,3 +14,21 @@ Object.assign(window.SC_EXACT.fr, {"Interest for": "Intérêts pour", "days": "j
     'poll.signedToast':'Signé. {name} a signé votre document.'
   });
 })();
+
+Object.assign(window.SC_EXACT.fr, {
+  "Use an email and password, or the private key already on this device. Someone invited to sign still does not need an account.": "Utilisez un e-mail et un mot de passe, ou la clé privée déjà sur cet appareil. Une personne invitée à signer n’a toujours pas besoin d’un compte.",
+  "Email account": "Compte e-mail",
+  "Create account": "Créer le compte",
+  "Log in": "Se connecter",
+  "Forgot password": "Mot de passe oublié",
+  "Email": "E-mail",
+  "Password": "Mot de passe",
+  "Confirmation or reset code": "Code de confirmation ou de réinitialisation",
+  "Confirm email": "Confirmer l’e-mail",
+  "Set a new password": "Définir un nouveau mot de passe",
+  "Sessions on this account": "Sessions de ce compte",
+  "Claim an existing key": "Rattacher une clé existante",
+  "Paste the key from this device or another browser. Documents stay on that account. The key stops working only after the claim succeeds.": "Collez la clé de cet appareil ou d’un autre navigateur. Les documents restent sur ce compte. La clé cesse de fonctionner seulement après un rattachement réussi.",
+  "Existing key": "Clé existante",
+  "Claim this key": "Rattacher cette clé"
+});

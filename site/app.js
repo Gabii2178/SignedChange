@@ -142,7 +142,8 @@ try{const d=JSON.parse(localStorage.getItem(DK));if(d&&d.desc){setF(d);$('draftN
 loading=false;sync();hilite();
 // ---- account ----
 let acct=null;try{acct=JSON.parse(localStorage.getItem(AK))}catch(e){}
-const H=()=>acct?{Authorization:'Bearer '+acct.id+'.'+acct.key}:{};
+let sessionToken='';try{sessionToken=localStorage.getItem('sc_session')||''}catch(e){}
+const H=()=>sessionToken?{Authorization:'Bearer '+sessionToken}:(acct?{Authorization:'Bearer '+acct.id+'.'+acct.key}:{});
 async function api(p,o={}){const r=await fetch(API+p,{...o,headers:{'Content-Type':'application/json',...H(),...(o.headers||{})}});let j={};try{j=await r.json()}catch(e){}j._s=r.status;return j}
 async function ensure(){if(acct)return acct;const j=await api('/account/new',{method:'POST'});if(!j.ok)throw new Error(j.error||'Could not start. Please try again.');acct={id:j.id,key:j.key};localStorage.setItem(AK,JSON.stringify(acct));if(window.scTrack)scTrack('sign_up',{method:'app'});return acct}
 let state=null;
@@ -155,7 +156,7 @@ async function refresh(cursor){setBusy(true);try{await refreshBody(cursor)}final
 async function refreshBody(cursor){if(!acct){$('count').textContent=window.scT?scT('count.none'):'Your first 3 documents are free.';hist([]);showListError('');return}
  const path='/account/me'+(cursor?('?cursor='+encodeURIComponent(cursor)):'');
  let j;try{j=await api(path)}catch(e){showListError(window.scT?scT('list.fail'):'We cannot confirm your documents right now. This is not an empty list.');return}
- if(j._s===401){localStorage.removeItem(AK);acct=null;state=null;if($('akey'))$('akey').value='';showListError(window.scT?scT('session.rejected'):'This account key was not accepted. This browser is signed out.');$('count').textContent=window.scT?scT('session.signedout'):'Signed out.';hist([]);return}
+ if(j._s===401){localStorage.removeItem(AK);localStorage.removeItem('sc_session');acct=null;sessionToken='';state=null;if($('akey'))$('akey').value='';showListError(window.scT?scT('session.rejected'):'This account key was not accepted. This browser is signed out.');$('count').textContent=window.scT?scT('session.signedout'):'Signed out.';hist([]);return}
  if(j._s===503){showListError(window.scT?scT('list.fail'):'We cannot confirm your documents right now. This is not an empty list.');return}
  if(j._s===400){showListError(j.error||(window.scT?scT('list.badpage'):'That page link is not valid.'));return}
  if(j._s===403){showListError(window.scT?scT('list.forbidden'):'This account cannot open that list.');return}
@@ -341,7 +342,18 @@ $('redeem').addEventListener('click',async()=>{const gm=t=>{$('gmsg').textConten
   if(j.ok&&j.token){$('gcode').value='';if(await link(j.token))gm('Pro unlocked. Enjoy!')}else gm(j.error||'Code not accepted.')}catch(e){gm('Network error, please try again.')}});
 // ---- account key backup / restore ----
 $('copykey').addEventListener('click',()=>navigator.clipboard.writeText($('akey').value).then(()=>{$('copykey').textContent='Copied ✓'}));
-$('signout').addEventListener('click',()=>{if(!acct){$('kmsg').textContent=window.scT?scT('account.signedout'):'Signed out on this device. The key is no longer stored here.';return}if(!confirm(window.scT?scT('account.signoutConfirm'):'Sign out on this device? The key will be removed from this browser. SignedChange cannot restore it if you have not saved a copy.'))return;localStorage.removeItem(AK);acct=null;state=null;if($('akey'))$('akey').value='';if($('newkey'))$('newkey').value='';showListError('');hist([]);if($('count'))$('count').textContent=window.scT?scT('session.signedout'):'Signed out.';$('kmsg').textContent=window.scT?scT('account.signedout'):'Signed out on this device. The key is no longer stored here.';toast($('kmsg').textContent)});
+$('signout').addEventListener('click',()=>{if(!acct&&!sessionToken){$('kmsg').textContent=window.scT?scT('account.signedout'):'Signed out on this device. The key is no longer stored here.';return}if(!confirm(window.scT?scT('account.signoutConfirm'):'Sign out on this device? The key will be removed from this browser. SignedChange cannot restore it if you have not saved a copy.'))return;if(sessionToken)api('/account/logout',{method:'POST'}).catch(()=>{});localStorage.removeItem(AK);localStorage.removeItem('sc_session');acct=null;sessionToken='';state=null;if($('akey'))$('akey').value='';if($('newkey'))$('newkey').value='';showListError('');hist([]);if($('count'))$('count').textContent=window.scT?scT('session.signedout'):'Signed out.';$('kmsg').textContent=window.scT?scT('account.signedout'):'Signed out on this device. The key is no longer stored here.';toast($('kmsg').textContent)});
+let authMode='register';
+function authSay(t){if($('authMsg'))$('authMsg').textContent=t||''}
+async function authSend(path, body){const j=await api(path,{method:'POST',body:JSON.stringify(body)});authSay(j.message||j.error||'');if(j.session){sessionToken=j.session;localStorage.setItem('sc_session',sessionToken);refresh();loadSessions()}return j}
+if($('authModeRegister'))$('authModeRegister').addEventListener('click',()=>{authMode='register';$('authSubmit').textContent=window.scT?scT('auth.register'):'Create account'});
+if($('authModeLogin'))$('authModeLogin').addEventListener('click',()=>{authMode='login';$('authSubmit').textContent=window.scT?scT('auth.login'):'Log in'});
+if($('authModeForgot'))$('authModeForgot').addEventListener('click',()=>{authMode='forgot';$('authSubmit').textContent=window.scT?scT('auth.forgot'):'Forgot password'});
+if($('authSubmit'))$('authSubmit').addEventListener('click',()=>{const email=$('authEmail').value,password=$('authPassword').value;if(authMode==='login')authSend('/account/login',{email,password});else if(authMode==='forgot')authSend('/account/forgot',{email});else authSend('/account/register',{email,password})});
+if($('authVerify'))$('authVerify').addEventListener('click',()=>authSend('/account/verify',{token:$('authToken').value}));
+if($('authReset'))$('authReset').addEventListener('click',()=>authSend('/account/reset',{token:$('authToken').value,password:$('authPassword').value}));
+async function loadSessions(){if(!sessionToken||!$('authSessions'))return;const j=await api('/account/sessions');$('authSessions').textContent='';(j.sessions||[]).forEach(s=>{const li=document.createElement('li');li.textContent=(s.current?(window.scT?scT('auth.sessions'):'This device')+' · ':'')+(s.ua||s.created||'');const b=document.createElement('button');b.type='button';b.className='btn ghost';b.textContent=window.scT?scT('auth.revoke'):'Revoke';b.addEventListener('click',async()=>{await api('/account/session/revoke',{method:'POST',body:JSON.stringify({id:s.id})});if(s.current){localStorage.removeItem('sc_session');sessionToken='';location.reload()}else loadSessions()});li.appendChild(b);$('authSessions').appendChild(li)})}
+if($('authClaim'))$('authClaim').addEventListener('click',async()=>{const j=await api('/account/claim',{method:'POST',body:JSON.stringify({legacy:$('authLegacy').value.trim()})});if($('authClaimMsg'))$('authClaimMsg').textContent=j.error||(j.ok?(window.scT?scT('auth.claim'):'Claimed.'):'');if(j.ok)refresh()});
 $('usekey').addEventListener('click',async()=>{const v=$('newkey').value.trim(),m=/^([\w-]{20,40})\.([\w-]{40,60})$/.exec(v);if(!m){$('kmsg').textContent='That key does not look right.';return}
  const old=acct;acct={id:m[1],key:m[2]};const j=await api('/account/me');if(j.ok){localStorage.setItem(AK,JSON.stringify(acct));$('kmsg').textContent='Account restored.';refresh()}else{acct=old;$('kmsg').textContent='Key not accepted.'}});
 // ---- startup ----
