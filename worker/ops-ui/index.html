@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SignedChange operations</title>
+<link rel="stylesheet" href="ops.css">
+</head>
+<body>
+<header>
+  <div><strong>SignedChange operations</strong><p>Read-only billing records</p></div>
+  <span id="role"></span>
+</header>
+<nav aria-label="Sections">
+  <button type="button" data-view="overview" aria-current="true">Overview</button>
+  <button type="button" data-view="payments">Payments</button>
+  <button type="button" data-view="subscriptions">Subscriptions</button>
+  <button type="button" data-view="refunds">Refunds</button>
+  <button type="button" data-view="receipts">Receipts</button>
+  <button type="button" data-view="reconciliation">Reconciliation</button>
+  <button type="button" data-view="audit">Audit</button>
+  <button type="button" data-view="health">Health</button>
+</nav>
+<main>
+  <p id="error" class="error" hidden></p>
+  <p id="loading">Loading records…</p>
+  <section id="view"></section>
+</main>
+<script src="ops.js"></script>
+</body>
+</html>
