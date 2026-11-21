@@ -32,7 +32,7 @@
     $('next').hidden = n === 5;
     $('gen').hidden = n !== 5;
     if ($('catalog')) $('catalog').hidden = n !== 1;
-    if (n === 4) paintReview();
+    if (n === 4 || n === 5) paintReview();
     if (n === 5) window.dispatchEvent(new Event('sc-step'));
   }
   function val(id) { return ($(id) && $(id).value || '').trim(); }
@@ -101,7 +101,23 @@
     row(label('review.schedule', 'Schedule'), [val('newDate') && label('review.newDate', 'New date ' + val('newDate'), { date: val('newDate') }), label('review.days', 'Days added ' + (val('daysAdded') || '0'), { n: val('daysAdded') || '0' })].filter(Boolean).join('. '));
     row(label('review.payment', 'Payment'), val('payTerms') === 'custom' ? val('payCustom') : (val('payTerms') || label('review.notSpecified', 'Not specified')));
     row(label('review.agreement', 'Agreement'), $('agreePrev') ? $('agreePrev').textContent : '');
+    const photos = [...document.querySelectorAll('#thumbs img')];
+    row(label('review.photos', 'Photos'), photos.length ? label('review.photoCount', photos.length + ' attached', { n: photos.length }) : label('review.noPhotos', 'No photos'));
     sheet.appendChild(dl);
+    photos.forEach(im => { const copy = document.createElement('img'); copy.src = im.src; copy.alt = im.alt || label('review.photos', 'Photos'); copy.className = 'attimg'; sheet.appendChild(copy); });
+    const note = document.createElement('p');
+    note.className = 'help';
+    const drafting = $('formbox') && $('formbox').dataset.serverDraft === '1';
+    note.textContent = drafting ? label('review.draft', 'This is an unpublished draft. The next step publishes this exact wording. A later edit will not change it.') : label('review.unsent', 'Nothing is sent yet. The next step publishes this wording and its fingerprint.');
+    sheet.appendChild(note);
+    const send = $('sendReview');
+    if (send) {
+      send.textContent = '';
+      const again = sheet.cloneNode(true);
+      const freeze = again.querySelector('p.help');
+      if (freeze) freeze.textContent = label('review.freeze', 'Creating the signing link publishes this wording. The other person signs this exact version.');
+      send.appendChild(again);
+    }
   }
   $('formbox').addEventListener('keydown', e => {
     if (e.key !== 'Enter' || e.target.tagName === 'TEXTAREA' || step >= 5) return;

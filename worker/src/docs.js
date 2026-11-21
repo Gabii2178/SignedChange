@@ -1,4 +1,6 @@
 import { sendWelcome } from './email.js';
+import { deliverInvitation, emailOk, invitationMessage } from './mail.js';
+import { compareFields } from './compare.js';
 import { resolveTemplate, schemaFor, unknownFields, missingRequired, publicSchema, fieldIssues, isIsoCurrency } from './template-schema.js';
 // SignedChange v2: accounts, server-side documents, remote signing, server-side PDF, subscriptions.
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
@@ -17,15 +19,32 @@ async function lock(env, name, body) {
 }
 
 // ---------- accounts ----------
+const authFails = new Map();
+export function noteAuthFailure(ip) {
+  const now = Date.now();
+  const key = String(ip || 'unknown');
+  const hit = authFails.get(key);
+  if (!hit || now - hit.t > 60000) { authFails.set(key, { n: 1, t: now }); return false; }
+  hit.n++;
+  if (authFails.size > 5000) authFails.clear();
+  return hit.n > 8;
+}
 export async function auth(req, env) {
   const m = /^Bearer ([\w-]{20,40})\.([\w-]{40,60})$/.exec(req.headers.get('Authorization') || '');
   if (!m) return null;
   const acct = await env.PAYMENTS.get('acct:' + m[1], 'json');
-  if (!acct) return null;
+  if (!acct || !acct.kh) return null;
   const h = await sha256hex('acct-v1:' + m[2]);
   if (h.length !== acct.kh.length) return null;
   let r = 0; for (let i = 0; i < h.length; i++) r |= h.charCodeAt(i) ^ acct.kh.charCodeAt(i);
-  return r === 0 ? { id: m[1], ...acct } : null;
+  if (r !== 0) return null;
+  return { id: m[1], created: acct.created, pro: acct.pro || null };
+}
+export async function blockedAuth(req, env, ip) {
+  const header = req.headers.get('Authorization') || '';
+  if (!header.startsWith('Bearer ')) return false;
+  const acct = await auth(req, env);
+  return !acct && noteAuthFailure(ip);
 }
 export async function newAccount(env, ipHash, h) {
   const day = new Date().toISOString().slice(0, 10);
@@ -327,7 +346,13 @@ export async function createDoc(req, env, h, ip, ipHash, acct) {
     doc.creatorSigHash = await sha256hex(b64bytes(creatorSig));
     doc.creatorIpHash = ipHash; doc.creatorUA = ua(req); doc.creatorTz = tzOk(b.tz);
     doc.atts = [];
-    for (let i = 0; i < atts.length; i++) { doc.atts.push({ type: atts[i].type, size: atts[i].size, hash: await sha256hex(b64bytes(atts[i].data)) }); await env.PAYMENTS.put(`att:${id}:${i}`, atts[i].data, { expirationTtl: DOC_TTL }); }
+    try {
+      for (let i = 0; i < atts.length; i++) { const hash = await sha256hex(b64bytes(atts[i].data)); doc.atts.push({ type: atts[i].type, size: atts[i].size, hash }); await putPhotoBlob(env, id, hash, atts[i].data); }
+    } catch {
+      for (const item of doc.atts) { try { await env.PAYMENTS.delete(photoKey(id, item.hash)); } catch { /* the unpublished blob expires with its TTL */ } }
+      await releaseDocument(env, acct, ipHash, pro);
+      return json({ ok: false, error: 'The photo could not be stored. Nothing was published.' }, 503, h);
+    }
   }
   doc.template = template;
   doc.version = 1;
@@ -340,6 +365,253 @@ export async function createDoc(req, env, h, ip, ipHash, acct) {
   await env.PAYMENTS.put('ver:' + id + ':1', JSON.stringify({ n: 1, parent: null, docId: id, by: 'owner', at: now, action: 'create', hash: doc.hash, template, fields: doc.fields }), { expirationTtl: DOC_TTL });
   await env.PAYMENTS.put(`adoc:${acct.id}:${(9e15 - Date.now()).toString().padStart(16, '0')}:${id}`, '1', { expirationTtl: DOC_TTL });
   return json({ ok: true, id, coNo: doc.coNo || null, status: doc.status, hash: doc.hash, version: 1, template, signUrl: signToken ? `${env.SITE_ORIGIN}/sign.html#d=${id}&t=${signToken}` : null, expires: doc.signExp ? new Date(doc.signExp).toISOString() : null }, 200, h);
+}
+function draftInput(b) {
+  if (b.template == null || String(b.template).trim() === '') return { error: 'Choose a starting point.', field: 'tpl' };
+  const template = resolveTemplate(b.template);
+  if (!template) return { error: 'That starting point is not recognized.', field: 'tpl' };
+  const extra = unknownFields(b.fields);
+  if (extra.length) return { error: 'The field "' + extra[0] + '" is not part of this starting point.', field: extra[0] };
+  const schema = schemaFor(template);
+  if (template !== 'custom') {
+    if (!String(b.fields && b.fields.title || '').trim()) return { error: 'This starting point needs a title.', field: 'title' };
+    if (!String(b.fields && b.fields.job || '').trim()) return { error: 'This starting point needs the job or contract.', field: 'job' };
+  }
+  const rf = readFields({ ...b, mode: 'remote', v: 3 });
+  if (rf.error) return { error: rf.error, field: rf.field, placeholders: rf.placeholders };
+  const missing = missingRequired(schema, rf.f).filter(key => key !== 'title' && key !== 'job');
+  if (missing.length) return { error: 'This starting point needs ' + missing[0] + '.', field: missing[0] };
+  const issues = fieldIssues(schema, rf.f);
+  if (issues.length) return { error: issues[0].error, field: issues[0].field };
+  return { template, rf };
+}
+function readAttachments(b) {
+  if (b.attachments == null) return { atts: null };
+  if (!Array.isArray(b.attachments) || b.attachments.length > MAX_ATT) return { error: 'Up to 3 photos can be attached.', field: 'photos' };
+  const atts = [];
+  for (const item of b.attachments) {
+    const photo = attOk(item);
+    if (!photo) return { error: 'Photos must be JPEG or PNG images under 350 KB each.', field: 'photos' };
+    atts.push(photo);
+  }
+  return { atts };
+}
+async function attachmentMeta(atts) {
+  const meta = [];
+  for (const photo of atts) meta.push({ type: photo.type, size: photo.size, hash: await sha256hex(b64bytes(photo.data)) });
+  return meta;
+}
+function photoKey(id, hash) { return `att:${id}:h:${hash}`; }
+async function putPhotoBlob(env, id, hash, data) {
+  if (env.SC_TEST_FAULT === 'photo-put-fail') {
+    const n = Number(await env.PAYMENTS.get('fault:photo-puts') || '0');
+    await env.PAYMENTS.put('fault:photo-puts', String(n + 1));
+    if (n < 1) throw new Error('photo-put-fail');
+  }
+  const key = photoKey(id, hash);
+  if ((await env.PAYMENTS.get(key)) !== data) await env.PAYMENTS.put(key, data, { expirationTtl: DOC_TTL });
+}
+const PHOTO_GRACE_MS = 60000;
+function stagedHash(entry) { return typeof entry === 'string' ? entry : entry && entry.hash; }
+function stagedReady(entry, now) { return typeof entry === 'string' || !entry || !entry.at || now - entry.at >= PHOTO_GRACE_MS; }
+async function rememberStaged(env, id, hashes) {
+  const now = Date.now();
+  const cur = await env.PAYMENTS.get(`att:${id}:staged`, 'json') || [];
+  const map = new Map();
+  for (const entry of cur) { const hash = stagedHash(entry); if (hash) map.set(hash, entry); }
+  for (const hash of hashes) if (hash) map.set(hash, { hash, at: now });
+  await env.PAYMENTS.put(`att:${id}:staged`, JSON.stringify([...map.values()]), { expirationTtl: DOC_TTL });
+}
+async function reconcilePhotos(env, doc) {
+  if (!doc || !doc.id) return;
+  const keep = new Set((doc.atts || []).map(item => item && item.hash).filter(Boolean));
+  const staged = await env.PAYMENTS.get(`att:${doc.id}:staged`, 'json') || [];
+  const now = Date.now();
+  const remain = [];
+  for (const entry of staged) {
+    const hash = stagedHash(entry);
+    if (!hash || keep.has(hash)) continue;
+    if (stagedReady(entry, now)) await env.PAYMENTS.delete(photoKey(doc.id, hash));
+    else remain.push(entry);
+  }
+  if (remain.length) await env.PAYMENTS.put(`att:${doc.id}:staged`, JSON.stringify(remain), { expirationTtl: DOC_TTL });
+  else if (staged.length) await env.PAYMENTS.delete(`att:${doc.id}:staged`);
+}
+async function releaseReplacedPhotos(env, previous, next) {
+  if (!next || !next.id) return;
+  const keep = new Set((next.atts || []).map(item => item && item.hash).filter(Boolean));
+  for (const item of (previous && previous.atts) || []) {
+    if (item && item.hash && !keep.has(item.hash)) await env.PAYMENTS.delete(photoKey(next.id, item.hash));
+  }
+}
+async function loadPhoto(env, id, hash, index) {
+  if (!hash) return null;
+  const keyed = await env.PAYMENTS.get(photoKey(id, hash));
+  if (keyed) return keyed;
+  if (index == null || index < 0) return null;
+  const legacy = await env.PAYMENTS.get(`att:${id}:${index}`);
+  if (!legacy) return null;
+  let matches = false;
+  try { matches = (await sha256hex(b64bytes(legacy))) === hash; } catch { matches = false; }
+  if (!matches) return null;
+  try { await putPhotoBlob(env, id, hash, legacy); } catch { /* the index key still serves this photo */ }
+  return legacy;
+}
+function withDraftText(doc, built) {
+  const next = { ...doc, fields: built.rf.f, template: built.template, v: 3, version: 1, status: 'draft' };
+  delete next.signHash; delete next.signExp; delete next.ownerApprovedHash;
+  next.agreeText = agreementText(next.fields, next.coNo || 1);
+  return next;
+}
+async function chargeDocument(env, acct, ipHash) {
+  const pro = await proStatus(env, acct);
+  if (!pro) {
+    const r = await lock(env, 'used:' + acct.id, { op: 'use', limit: FREE_DOCS });
+    if (!r.ok) return { error: 'free_limit', message: 'You have used your 3 free documents. Upgrade to Pro for unlimited documents.', pro };
+    const month = new Date().toISOString().slice(0, 7);
+    const r2 = await lock(env, `freeip:${ipHash}:${month}`, { op: 'use', limit: FREE_PER_IP_MONTH });
+    if (!r2.ok) { await lock(env, 'used:' + acct.id, { op: 'unuse' }); return { error: 'free_limit', message: 'Free documents from this network are used up this month. Upgrade to Pro for unlimited documents.', pro }; }
+  } else await lock(env, 'used:' + acct.id, { op: 'use', limit: null });
+  return { pro };
+}
+async function releaseDocument(env, acct, ipHash, pro) {
+  try { await lock(env, 'used:' + acct.id, { op: 'unuse' }); } catch { /* the draft stays unsent */ }
+  if (!pro && ipHash) {
+    const month = new Date().toISOString().slice(0, 7);
+    try { await lock(env, `freeip:${ipHash}:${month}`, { op: 'unuse' }); } catch { /* the account counter was already released */ }
+  }
+}
+export async function saveDraft(req, env, h, acct) {
+  let b; try { b = await req.json(); } catch { return json({ ok: false, error: 'Bad request.' }, 400, h); }
+  const built = draftInput(b);
+  if (built.error) return json({ ok: false, error: built.error, field: built.field, placeholders: built.placeholders }, 400, h);
+  const photos = readAttachments(b);
+  if (photos.error) return json({ ok: false, error: photos.error, field: photos.field }, 400, h);
+  if (b.d) {
+    if (!ID.test(b.d || '')) return json({ ok: false, error: 'Not found.' }, 404, h);
+    const current = await env.PAYMENTS.get('doc:' + b.d, 'json');
+    if (!current || current.acct !== acct.id) return json({ ok: false, error: 'Not found.' }, 404, h);
+    if (current.status !== 'draft' || current.signHash) return json({ ok: false, error: 'This version was already sent. It was not changed.' }, 409, h);
+    const draft = withDraftText(current, built);
+    if (photos.atts) draft.atts = await attachmentMeta(photos.atts);
+    draft.hash = await contentHash(draft);
+    if (photos.atts) {
+      await rememberStaged(env, b.d, [...(current.atts || []).map(item => item.hash), ...draft.atts.map(item => item.hash)]);
+      try { for (let i = 0; i < photos.atts.length; i++) await putPhotoBlob(env, b.d, draft.atts[i].hash, photos.atts[i].data); }
+      catch { return json({ ok: false, error: 'The photo could not be stored. The saved draft was not changed.' }, 503, h); }
+    }
+    const out = await docCoord(env, b.d, { action: 'revise-draft', acct: acct.id, baseHash: b.baseHash, nextHash: draft.hash, nextFields: draft.fields, template: draft.template, agreeText: draft.agreeText, atts: draft.atts || [], replaceAtts: !!photos.atts });
+    if (!out.ok) { if (photos.atts) await reconcilePhotos(env, await env.PAYMENTS.get('doc:' + b.d, 'json') || current); return coordOut(env, b.d, { ...out, h }); }
+    return json({ ok: true, id: b.d, status: 'draft', hash: out.hash || draft.hash, version: 1, signUrl: null, photos: (draft.atts || []).length }, 200, h);
+  }
+  const pro = await proStatus(env, acct);
+  const id = rand(18), now = new Date().toISOString();
+  const pk = (await sha256hex('co-v1:' + (built.rf.f.client + '|' + built.rf.f.job).toLowerCase().replace(/\s+/g, ' '))).slice(0, 24);
+  const doc = { id, acct: acct.id, fields: built.rf.f, mode: 'remote', tier: pro ? 'pro' : 'free', created: now, status: 'draft', v: 3, template: built.template, version: 1 };
+  doc.coNo = (await lock(env, `cono:${acct.id}:${pk}`, { op: 'use', limit: null })).n || 1;
+  const draft = withDraftText(doc, built);
+  if (photos.atts) {
+    draft.atts = await attachmentMeta(photos.atts);
+    await rememberStaged(env, id, draft.atts.map(item => item.hash));
+    try { for (let i = 0; i < photos.atts.length; i++) await putPhotoBlob(env, id, draft.atts[i].hash, photos.atts[i].data); }
+    catch {
+      for (const item of draft.atts || []) { try { await env.PAYMENTS.delete(photoKey(id, item.hash)); } catch { /* no document was stored */ } }
+      await env.PAYMENTS.delete(`att:${id}:staged`);
+      return json({ ok: false, error: 'The photo could not be stored. Nothing was saved.' }, 503, h);
+    }
+  }
+  draft.hash = await contentHash(draft);
+  try { await env.PAYMENTS.put('doc:' + id, JSON.stringify(draft), { expirationTtl: DOC_TTL }); }
+  catch (error) {
+    for (const item of draft.atts || []) await env.PAYMENTS.delete(photoKey(id, item.hash));
+    await env.PAYMENTS.delete(`att:${id}:staged`);
+    throw error;
+  }
+  await env.PAYMENTS.put('ver:' + id + ':1', JSON.stringify({ n: 1, parent: null, docId: id, by: 'owner', at: now, action: 'draft', hash: draft.hash, template: draft.template, fields: draft.fields }), { expirationTtl: DOC_TTL });
+  await env.PAYMENTS.put(`adoc:${acct.id}:${(9e15 - Date.now()).toString().padStart(16, '0')}:${id}`, '1', { expirationTtl: DOC_TTL });
+  return json({ ok: true, id, coNo: draft.coNo, status: 'draft', hash: draft.hash, version: 1, template: draft.template, signUrl: null, photos: (draft.atts || []).length }, 200, h);
+}
+export async function readDraft(url, env, h, acct) {
+  const d = url.searchParams.get('d');
+  if (!ID.test(d || '')) return json({ ok: false, error: 'Not found.' }, 404, h);
+  const doc = await env.PAYMENTS.get('doc:' + d, 'json');
+  if (!doc || doc.acct !== acct.id || doc.status !== 'draft' || doc.signHash) return json({ ok: false, error: 'Not found.' }, 404, h);
+  await reconcilePhotos(env, doc);
+  const attachments = [];
+  for (let i = 0; i < (doc.atts || []).length; i++) {
+    const data = await loadPhoto(env, doc.id, doc.atts[i].hash, i);
+    if (!data || (await sha256hex(b64bytes(data))) !== doc.atts[i].hash) return json({ ok: false, error: 'This copy doesn’t match the stored record.' }, 409, h);
+    attachments.push(data);
+  }
+  return json({ ok: true, id: doc.id, status: 'draft', hash: doc.hash, version: doc.version || 1, attachments }, 200, h);
+}
+export async function inviteDoc(req, env, h, acct) {
+  let b; try { b = await req.json(); } catch { return json({ ok: false, error: 'Bad request.' }, 400, h); }
+  if (!ID.test(b.d || '')) return json({ ok: false, error: 'Not found.' }, 404, h);
+  const doc = await env.PAYMENTS.get('doc:' + b.d, 'json');
+  if (!doc || doc.acct !== acct.id) return json({ ok: false, error: 'Not found.' }, 404, h);
+  if (doc.status !== 'pending' || !doc.signHash) return json({ ok: false, error: 'Publish the signing link before emailing it. The document was not changed.' }, 409, h);
+  const token = String(b.t || '');
+  if (!token || doc.signHash !== await sha256hex('sign-v1:' + token)) return json({ ok: false, error: 'Not found.' }, 404, h);
+  const to = String(b.to || (doc.fields && doc.fields.clientContact) || '').trim().toLowerCase();
+  if (!emailOk(to)) return json({ ok: false, error: 'The recipient needs an email address. A phone number cannot be emailed.' }, 400, h);
+  const toKey = await sha256hex('invite:' + to);
+  const prior = await env.PAYMENTS.get('invite:' + doc.id + ':' + toKey, 'json');
+  if (prior && prior.ok && prior.tokenHash === doc.signHash) return json({ ok: true, duplicate: true, emailed: false, accepted: false, transport: prior.transport || 'none', to }, 200, h);
+  const message = invitationMessage({ title: doc.fields && doc.fields.title, sender: doc.fields && doc.fields.biz, link: env.SITE_ORIGIN + '/sign.html#d=' + doc.id + '&t=' + token });
+  const result = await deliverInvitation(env, { ...message, to, docId: doc.id, eventId: toKey.slice(0, 24) });
+  await env.PAYMENTS.put('invite:' + doc.id + ':' + toKey, JSON.stringify({ to, tokenHash: doc.signHash, at: new Date().toISOString(), ok: !!result.ok, transport: result.transport || 'none' }), { expirationTtl: DOC_TTL });
+  if (result.ok) await docCoord(env, doc.id, { action: 'invite-note', acct: acct.id, to });
+  return json({ ok: true, duplicate: false, emailed: result.ok === true && result.transport !== 'fake', accepted: result.ok === true, transport: result.transport || 'none', to }, result.ok ? 200 : 502, h);
+}
+export async function compareDoc(url, env, h, acct) {
+  const d = url.searchParams.get('d');
+  const leftHash = url.searchParams.get('left') || '';
+  const rightHash = url.searchParams.get('right') || '';
+  if (!ID.test(d || '') || !/^[a-f0-9]{64}$/.test(leftHash) || !/^[a-f0-9]{64}$/.test(rightHash)) return json({ ok: false, error: 'Not found.' }, 404, h);
+  const out = await docCoord(env, d, { action: 'history', acct: acct.id });
+  if (!out.ok) return coordOut(env, d, { ...out, h });
+  const rows = out.history || [];
+  const left = rows.find(row => row.hash === leftHash && row.fields);
+  const right = rows.find(row => row.hash === rightHash && row.fields);
+  if (!left || !right) return json({ ok: false, error: 'That version has no stored fields to compare. Nothing was changed.' }, 409, h);
+  return json({ ok: true, current: out.hash, left: { n: left.n, action: left.action, hash: left.hash }, right: { n: right.n, action: right.action, hash: right.hash }, changes: compareFields(left.fields, right.fields) }, 200, h);
+}
+export async function sendDraft(req, env, h, ipHash, acct) {
+  let b; try { b = await req.json(); } catch { return json({ ok: false, error: 'Bad request.' }, 400, h); }
+  if (!ID.test(b.d || '')) return json({ ok: false, error: 'Not found.' }, 404, h);
+  const current = await env.PAYMENTS.get('doc:' + b.d, 'json');
+  if (!current || current.acct !== acct.id) return json({ ok: false, error: 'Not found.' }, 404, h);
+  if (current.status !== 'draft' || current.signHash) return json({ ok: false, error: 'This version was already sent. It was not changed.' }, 409, h);
+  const built = draftInput(b);
+  if (built.error) return json({ ok: false, error: built.error, field: built.field, placeholders: built.placeholders }, 400, h);
+  const photos = readAttachments(b);
+  if (photos.error) return json({ ok: false, error: photos.error, field: photos.field }, 400, h);
+  const creatorSig = pngOk(b.creatorSig);
+  if (!creatorSig) return json({ ok: false, error: 'Your signature is required.', field: 'sigMe' }, 400, h);
+  const draft = withDraftText(current, built);
+  if (photos.atts) draft.atts = await attachmentMeta(photos.atts);
+  draft.creatorSig = creatorSig;
+  draft.creatorSigHash = await sha256hex(b64bytes(creatorSig));
+  draft.hash = await contentHash(draft);
+  if (photos.atts) {
+    await rememberStaged(env, b.d, [...(current.atts || []).map(item => item.hash), ...draft.atts.map(item => item.hash)]);
+    try { for (let i = 0; i < photos.atts.length; i++) await putPhotoBlob(env, b.d, draft.atts[i].hash, photos.atts[i].data); }
+    catch { return json({ ok: false, error: 'The photo could not be stored. The saved draft was not changed.' }, 503, h); }
+  }
+  const charged = await chargeDocument(env, acct, ipHash);
+  if (charged.error) { if (photos.atts) await reconcilePhotos(env, await env.PAYMENTS.get('doc:' + b.d, 'json') || current); return json({ ok: false, error: charged.error, message: charged.message }, 402, h); }
+  const signToken = rand(24);
+  const signHash = await sha256hex('sign-v1:' + signToken);
+  const out = await docCoord(env, b.d, { action: 'send-draft', acct: acct.id, baseHash: b.baseHash, nextHash: draft.hash, nextFields: draft.fields, template: draft.template, agreeText: draft.agreeText, signHash, signExp: Date.now() + SIGN_DAYS * 86400e3, creatorSig, creatorSigHash: draft.creatorSigHash, atts: draft.atts || [], replaceAtts: !!photos.atts });
+  if (!out.ok) {
+    if (photos.atts) await reconcilePhotos(env, await env.PAYMENTS.get('doc:' + b.d, 'json') || current);
+    const now = await env.PAYMENTS.get('doc:' + b.d, 'json');
+    const publishedByThis = !!(now && now.signHash && now.signHash === signHash);
+    if (!publishedByThis) await releaseDocument(env, acct, ipHash, charged.pro);
+    return coordOut(env, b.d, { ...out, h });
+  }
+  return json({ ok: true, id: b.d, coNo: current.coNo || null, status: 'pending', hash: out.hash || draft.hash, version: 1, template: draft.template, signUrl: `${env.SITE_ORIGIN}/sign.html#d=${b.d}&t=${signToken}`, expires: new Date(Date.now() + SIGN_DAYS * 86400e3).toISOString() }, 200, h);
 }
 export function templateCatalogue(_req, _env, h) { return json(publicSchema(), 200, h); }
 
@@ -394,8 +666,8 @@ async function kvPutDoc(state, env, id, doc) {
   await env.PAYMENTS.put('doc:' + id, JSON.stringify(doc), { expirationTtl: DOC_TTL });
 }
 function blankLife(doc) {
-  const terminal = !doc || doc.status !== 'pending';
-  return { gen: 1, kvGen: doc ? 1 : 0, status: doc ? doc.status : 'missing', terminal: !!doc && terminal, owner: doc ? doc.acct : null, opId: null, action: null };
+  const open = doc && (doc.status === 'pending' || doc.status === 'draft');
+  return { gen: 1, kvGen: doc ? 1 : 0, status: doc ? doc.status : 'missing', terminal: !!doc && !open, owner: doc ? doc.acct : null, opId: null, action: null };
 }
 function signError(doc, body) {
   if (!doc || !doc.signHash) return { status: 404, code: 'invalid' };
@@ -467,9 +739,17 @@ function kvMatches(doc, life) {
   return false;
 }
 async function eraseDoc(env, id, acct, attCount) {
+  const doc = await env.PAYMENTS.get('doc:' + id, 'json');
+  const staged = await env.PAYMENTS.get(`att:${id}:staged`, 'json') || [];
+  const hashes = new Set([...(doc && doc.atts || []).map(item => item && item.hash), ...staged].filter(Boolean));
+  for (const hash of hashes) await env.PAYMENTS.delete(photoKey(id, hash));
+  await env.PAYMENTS.delete(`att:${id}:staged`);
   await env.PAYMENTS.delete('doc:' + id);
   const n = Math.max(attCount || 0, 3);
-  for (let i = 0; i < n; i++) await env.PAYMENTS.delete(`att:${id}:${i}`);
+  for (let i = 0; i < n; i++) {
+    await env.PAYMENTS.delete(`att:${id}:${i}`);
+    await env.PAYMENTS.delete(`att:${id}:next:${i}`);
+  }
   if (acct) { const list = await env.PAYMENTS.list({ prefix: `adoc:${acct}:` }); for (const k of list.keys) if (k.name.endsWith(':' + id)) await env.PAYMENTS.delete(k.name); }
 }
 async function writeTerminal(state, env, id, life, doc, body) {
@@ -496,6 +776,24 @@ async function writeTerminal(state, env, id, life, doc, body) {
   const previous = doc;
   await kvPutDoc(state, env, id, next);
   await armShadow(state, env, previous);
+}
+function versionTrail(versions, includeFields) {
+  return (versions || []).map(v => {
+    const row = { n: v.n, parent: v.parent == null ? null : v.parent, by: v.by, at: v.at, action: v.action, hash: v.hash };
+    if (v.template) row.template = v.template;
+    if (includeFields && v.fields) row.fields = v.fields;
+    if (includeFields && v.to) row.to = v.to;
+    return row;
+  });
+}
+async function historyDecision(observed, life, body, versions) {
+  if (life && life.status === 'deleted') return { ok: false, status: 404, error: 'Not found.' };
+  const invitee = await tokenOk(observed, body.t);
+  const owner = !!(body.acct && observed && observed.acct === body.acct);
+  if (!invitee && !owner) return { ok: false, status: 404, error: 'Not found.' };
+  const open = !!(observed && observed.status === 'pending' && (!life || !life.terminal));
+  if (!owner && !open) return { ok: false, status: 404, error: 'Not found.' };
+  return { ok: true, status: 200, version: observed.version || 1, hash: observed.hash, history: versionTrail(versions, owner) };
 }
 async function ackLife(state, gen) {
   return state.storage.transaction(async txn => {
@@ -537,12 +835,18 @@ export async function runLifecycle(state, env, body) {
           await txn.delete(PENDING_SIG);
           return { type: 'write', life: next, success: { ok: true, status: 200 } };
         }
+        if (action === 'invite-note' && observed) {
+          if (!(body.acct && observed.acct === body.acct)) return { type: 'respond', response: { ok: false, status: 404, error: 'Not found.' } };
+          if (observed.status !== 'pending') return { type: 'respond', response: { ok: false, status: 409, error: 'Publish the signing link before recording an invitation.' } };
+          let versions = (await txn.get('versions')) || [];
+          versions.push({ n: observed.version || 1, parent: null, docId: id, by: 'owner', at: new Date().toISOString(), action: 'invite', hash: observed.hash, to: String(body.to || '').slice(0, 190) });
+          if (versions.length > 40) versions = versions.slice(-40);
+          await txn.put('versions', versions);
+          return { type: 'respond', response: { ok: true, status: 200 } };
+        }
         if (action === 'history' && observed) {
-          const invitee = await tokenOk(observed, body.t);
-          const owner = !!(body.acct && observed.acct === body.acct);
-          if (!invitee && !owner) return { type: 'respond', response: { ok: false, status: 404, error: 'Not found.' } };
           const versions = (await txn.get('versions')) || [{ n: observed.version || 1, parent: null, docId: id, by: 'owner', at: observed.created, action: 'create', hash: observed.hash, template: observed.template || 'custom', fields: observed.fields }];
-          return { type: 'respond', response: { ok: true, status: 200, version: observed.version || 1, hash: observed.hash, history: versions.map(v => ({ n: v.n, parent: v.parent, by: v.by, at: v.at, action: v.action, hash: v.hash, template: v.template, fields: v.fields })) } };
+          return { type: 'respond', response: await historyDecision(observed, life, body, versions) };
         }
         if (life.terminal && life.kvGen < life.gen) return { type: 'repair', life };
         if (life.terminal && life.status === 'signed' && life.kvGen === life.gen && (!observed || observed.status !== 'signed')) {
@@ -558,6 +862,29 @@ export async function runLifecycle(state, env, body) {
         if (action === 'read' || action === 'peek') return { type: 'respond', response: { ok: true, status: 200, proceed: true } };
         if (!observed) return { type: 'respond', response: { ok: false, status: 503, code: 'visibility', error: 'Document coordination is unavailable. Please try again.' } };
         if ((action === 'cancel' || action === 'delete') && observed.acct !== body.acct) return { type: 'respond', response: { ok: false, status: 404, error: 'Not found.' } };
+        if (action === 'revise-draft' || action === 'send-draft') {
+          const owner = !!(body.acct && observed && observed.acct === body.acct);
+          if (!owner) return { type: 'respond', response: { ok: false, status: 404, error: 'Not found.' } };
+          const storedSent = !observed || observed.status !== 'draft' || !!observed.signHash;
+          const lifeSent = !!(life && life.status !== 'draft' && life.kvGen === life.gen);
+          if (storedSent || lifeSent) return { type: 'respond', response: { ok: false, status: 409, error: 'This version was already sent. It was not changed.' } };
+          const currentHash = (life && life.versionHash) || observed.hash;
+          if (body.baseHash !== currentHash) return { type: 'respond', response: { ok: false, status: 409, error: 'This draft changed on the server. Reload it before saving again.' } };
+          if (!body.nextHash || !body.nextFields || (action === 'send-draft' && !body.signHash)) return { type: 'respond', response: { ok: false, status: 400, error: 'Bad request.' } };
+          const opId = await sha256hex('life:' + action + ':' + id + ':' + body.baseHash + ':' + body.nextHash);
+          const gen = (life.gen || 1) + 1;
+          const sending = action === 'send-draft';
+          const next = { gen, kvGen: life.kvGen || 0, status: sending ? 'pending' : 'draft', terminal: false, owner: observed.acct, opId, action: sending ? 'send' : 'draft', version: 1, versionHash: body.nextHash };
+          await txn.put(LIFE, next);
+          let versions = (await txn.get('versions')) || [];
+          if (!versions.length) versions = [{ n: observed.version || 1, parent: null, docId: id, by: 'owner', at: observed.created, action: 'create', hash: observed.hash, template: observed.template || 'custom', fields: observed.fields }];
+          versions.push({ n: observed.version || 1, parent: null, docId: id, by: 'owner', at: new Date().toISOString(), action: next.action, hash: body.nextHash, template: body.template || observed.template, fields: body.nextFields });
+          if (versions.length > 40) versions = versions.slice(-40);
+          await txn.put('versions', versions);
+          await txn.put(sending ? 'pendingSend' : 'pendingDraft', { fields: body.nextFields, template: body.template, agreeText: body.agreeText, hash: body.nextHash, at: new Date().toISOString(), signHash: body.signHash, signExp: body.signExp, creatorSig: body.creatorSig, creatorSigHash: body.creatorSigHash, atts: body.atts || [], replaceAtts: body.replaceAtts === true });
+          return { type: sending ? 'send' : 'draft', life: next };
+        }
+        if (observed && observed.status === 'draft' && (action === 'sign' || action === 'decline')) return { type: 'respond', response: { ok: false, status: 404, code: 'invalid' } };
         if (action === 'sign' || action === 'decline') {
           if (!(await tokenOk(observed, body.t))) return { type: 'respond', response: { ok: false, status: 404, code: 'invalid' } };
           const bad = signError(observed, body);
@@ -571,7 +898,8 @@ export async function runLifecycle(state, env, body) {
           if (!invitee && !owner) return { type: 'respond', response: { ok: false, status: 404, error: 'Not found.' } };
           let versions = (await txn.get('versions')) || [];
           if (!versions.length) versions = [{ n: observed.version || 1, parent: null, docId: id, by: 'owner', at: observed.created, action: 'create', hash: observed.hash, template: observed.template || 'custom', fields: observed.fields }];
-          if (action === 'history') return { type: 'respond', response: { ok: true, status: 200, version: observed.version || 1, hash: observed.hash, history: versions.map(v => ({ n: v.n, parent: v.parent, by: v.by, at: v.at, action: v.action, hash: v.hash, template: v.template, fields: v.fields })) } };
+          if (action === 'history') return { type: 'respond', response: await historyDecision(observed, life, body, versions) };
+          if (observed.status === 'draft') return { type: 'respond', response: { ok: false, status: 409, error: 'This draft has not been sent. Send it before proposing another version.' } };
           if (action === 'accept') {
             if (!owner || body.hash !== observed.hash || !pngOk(body.sig)) return { type: 'respond', response: { ok: false, status: 409, error: 'The sender can approve only the current version, and that approval needs a signature. Reload this version and approve it before the other person signs.' } };
             const next = { ...life, gen, kvGen: life.kvGen || 0, status: 'pending', terminal: false, owner: observed.acct, opId, action: 'accept', version: observed.version || 1, versionHash: observed.hash };
@@ -641,6 +969,48 @@ export async function runLifecycle(state, env, body) {
         }
         return settled(step.life, action);
       }
+      if (step.type === 'draft' || step.type === 'send') {
+        try {
+          const pending = await state.storage.get(step.type === 'draft' ? 'pendingDraft' : 'pendingSend');
+          const base = observed || await env.PAYMENTS.get('doc:' + id, 'json');
+          if (!base || !pending || base.status !== 'draft' || base.signHash) throw new Error('kv-base');
+          const next = { ...base, fields: pending.fields, template: pending.template || base.template, agreeText: pending.agreeText, hash: pending.hash, version: 1, status: step.type === 'send' ? 'pending' : 'draft' };
+          if (step.type === 'send') {
+            next.signHash = pending.signHash;
+            next.signExp = pending.signExp;
+            next.ownerApprovedHash = pending.hash;
+            next.creatorSig = pending.creatorSig;
+            next.creatorSigHash = pending.creatorSigHash;
+          } else { delete next.signHash; delete next.signExp; delete next.ownerApprovedHash; }
+          if (pending.replaceAtts) next.atts = pending.atts || [];
+          try {
+            await kvPutDoc(state, env, id, next);
+          } catch (error) {
+            await reconcilePhotos(env, await env.PAYMENTS.get('doc:' + id, 'json') || base);
+            throw error;
+          }
+          await releaseReplacedPhotos(env, base, next);
+          await reconcilePhotos(env, next);
+          await env.PAYMENTS.put('ver:' + id + ':1', JSON.stringify({ n: 1, parent: null, docId: id, by: 'owner', at: pending.at, action: step.type === 'send' ? 'send' : 'draft', hash: next.hash, template: next.template, fields: next.fields }), { expirationTtl: DOC_TTL });
+          const acked = await ackLife(state, step.life.gen);
+          if (!acked) continue;
+          await state.storage.delete(step.type === 'draft' ? 'pendingDraft' : 'pendingSend');
+          return { ok: true, status: 200, hash: next.hash, version: 1 };
+        } catch {
+          try {
+            await state.storage.transaction(async txn => {
+              const life = await txn.get(LIFE);
+              if (life && life.kvGen < life.gen && observed && observed.status === 'draft' && !observed.signHash) {
+                life.status = 'draft';
+                life.versionHash = observed.hash;
+                life.action = 'draft';
+                await txn.put(LIFE, life);
+              }
+            });
+          } catch { /* the next save reports that the draft is unavailable */ }
+          return { ok: false, status: 503, code: 'kv', error: 'Document coordination is unavailable. Please try again.' };
+        }
+      }
       if (step.type === 'counter' || step.type === 'accept') {
         try {
           const pending = await state.storage.get(step.type === 'counter' ? 'pendingCounter' : 'pendingAccept');
@@ -698,7 +1068,7 @@ async function loadSignable(env, d, t) {
   return { doc };
 }
 const SIGN_ERR = { invalid: 'This signing link is not valid.', used: 'This document has already been signed. Signing links work only once.', expired: 'This signing link has expired. Ask the sender for a new one.', cancelled: 'The sender cancelled this document.', declined: 'You declined this document. The sender has been told and can send a revised version.' };
-const loadAtts = async (env, doc) => Promise.all((doc.atts || []).map((_, i) => env.PAYMENTS.get(`att:${doc.id}:${i}`)));
+const loadAtts = async (env, doc) => { await reconcilePhotos(env, doc); return Promise.all((doc.atts || []).map((item, i) => loadPhoto(env, doc.id, item && item.hash, i))); };
 export async function getForSigning(url, env, h) {
   const d = url.searchParams.get('d');
   const t = url.searchParams.get('t');
@@ -794,7 +1164,7 @@ async function fingerprintsMatch(env, doc) {
   if (doc.finalHash) { if ((await finalHash(doc)) !== doc.finalHash) return false; }
   else if (doc.status === 'signed') return false;
   for (let i = 0; i < (doc.atts || []).length; i++) {
-    const raw = await env.PAYMENTS.get(`att:${doc.id}:${i}`);
+    const raw = await loadPhoto(env, doc.id, doc.atts[i].hash, i);
     if (!raw || !doc.atts[i] || (await sha256hex(b64bytes(raw))) !== doc.atts[i].hash) return false;
   }
   return true;
@@ -829,7 +1199,8 @@ async function authoritativeDoc(env, id) {
   if (!(await fingerprintsMatch(env, doc))) return { status: 409, error: 'This document failed its integrity check.' };
   return { doc, lifeStatus: gate.terminalStatus || doc.status };
 }
-export async function pdfResponse(req, url, env, h) {
+export async function pdfResponse(req, url, env, h, ip) {
+  if (await blockedAuth(req, env, ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h);
   const d = url.searchParams.get('d'); if (!ID.test(d || '')) return json({ ok: false, error: 'Not found.' }, 404, h);
   const view = await authoritativeDoc(env, d);
   if (view.confirming) return json({ ok: false, code: 'confirming', error: view.error }, 409, h);
@@ -840,7 +1211,8 @@ export async function pdfResponse(req, url, env, h) {
   const name = 'signedchange-' + doc.fields.client.replace(/[^\w]+/g, '-').slice(0, 40) + '-' + doc.fields.date + (doc.coNo ? '-CO' + doc.coNo : '') + (doc.status === 'signed' ? '' : doc.status === 'declined' ? '-DECLINED' : '-DRAFT') + '.pdf';
   return new Response(bytes, { status: 200, headers: { ...h, 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${name}"`, 'Access-Control-Expose-Headers': 'Content-Disposition' } });
 }
-export async function docStatus(req, url, env, h) {
+export async function docStatus(req, url, env, h, ip) {
+  if (await blockedAuth(req, env, ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h);
   const d = url.searchParams.get('d'); if (!ID.test(d || '')) return json({ ok: false, error: 'Not found.' }, 404, h);
   const hinted = await env.PAYMENTS.get('doc:' + d, 'json');
   const viewShaped = /^[\w-]{30,40}$/.test(url.searchParams.get('v') || '');
@@ -865,6 +1237,7 @@ export async function verifyDoc(url, env, h) {
   const view = await authoritativeDoc(env, id);
   if (view.confirming) return json({ ok: true, id, status: 'confirming', message: view.error }, 200, h);
   if (!view.doc) return json({ ok: false, error: view.error }, view.status, h);
+  if (view.doc.status === 'draft') return json({ ok: false, error: 'No document with this ID. It may have been deleted by its owner.' }, 404, h);
   const doc = view.doc, f = doc.fields;
   return json({ ok: true, id, status: view.lifeStatus, title: f.title, coNo: doc.coNo || null, date: f.date, contractDate: f.contractDate || null, created: doc.created, signedAt: doc.signedAt || null, declinedAt: doc.declinedAt || null,
     mode: doc.mode, creator: { name: f.biz, company: f.bizCo || '', role: f.bizRole || '' }, other: { name: doc.signerName || f.client, company: f.clientCo || '', role: f.clientRole || '' },
@@ -894,7 +1267,7 @@ function decodeCursor(raw, acctId, limit) {
 function listRow(d) {
   return { id: d.id, title: d.fields.title, client: d.fields.client, price: d.fields.price, currency: d.fields.currency, date: d.fields.date, status: d.status, created: d.created, signedAt: d.signedAt || null, mode: d.mode,
     expires: d.status === 'pending' && d.signExp ? new Date(d.signExp).toISOString() : null, coNo: d.coNo || null, v: d.v || 2, total: d.v === 3 ? amounts(d.fields).tot : null,
-    declineReason: d.declineReason || null, declinedAt: d.declinedAt || null, fields: d.fields };
+    declineReason: d.declineReason || null, declinedAt: d.declinedAt || null, fields: d.fields, version: d.version || 1, hash: d.hash || null };
 }
 export async function me(env, acct, h, url) {
   const pro = await proStatus(env, acct);

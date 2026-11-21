@@ -73,7 +73,7 @@ const server = createServer(async (req, res) => {
 await new Promise(r => server.listen(PORT, '127.0.0.1', r));
 
 const chrome = spawn('google-chrome', [
-  '--headless=new', '--remote-debugging-port=9222', '--remote-allow-origins=*', '--user-data-dir=/tmp/sc-m4-cdp',
+  '--headless=new', '--remote-debugging-port=9222', '--remote-allow-origins=*', `--user-data-dir=/tmp/sc-m4-cdp-${process.pid}`,
   '--no-sandbox', '--disable-gpu', '--no-first-run',
   '--host-resolver-rules=MAP www.paypal.com ~NOTFOUND, MAP www.paypalobjects.com ~NOTFOUND, MAP ipnpb.paypal.com ~NOTFOUND, MAP api-m.paypal.com ~NOTFOUND, MAP signedchange-unlock.signedchange.workers.dev ~NOTFOUND, MAP www.googletagmanager.com ~NOTFOUND, MAP www.google-analytics.com ~NOTFOUND',
 ], { stdio: 'ignore' });
@@ -191,6 +191,8 @@ t('public pricing has no proposed yearly offer', !priceText.includes('$5') && !/
 await setSize(1280, 900);
 await shot('signedchange-m4-pricing-desktop.png');
 
+await go(ORIGIN + '/app.html#create');
+await evalJs(`localStorage.removeItem('sc_draft');`);
 await go(ORIGIN + '/app.html#create');
 await evalJs(`document.getElementById('cc-reject') && document.getElementById('cc-reject').click()`);
 const step1 = await evalJs(`document.getElementById('stepLabel').textContent`);

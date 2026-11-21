@@ -189,6 +189,12 @@ t('an invited counterproposal creates version 2', countered.ok === true && count
 const oldLink = await req(live, '/doc/get?d=' + madeLink.searchParams.get('d') + '&t=' + oldToken);
 t('the old signing link cannot open the new version (' + oldLink.status + ')', oldLink.status === 404);
 const newLink = new URL(String(countered.signUrl).replace('#', '?'));
+const invitedHist = await J(await req(live, '/doc/history?d=' + newLink.searchParams.get('d') + '&t=' + newLink.searchParams.get('t')));
+t('an open invite sees version fingerprints without agreement text', invitedHist.ok === true && (invitedHist.history || []).length >= 2 && (invitedHist.history || []).every(v => !Object.prototype.hasOwnProperty.call(v, 'fields')) && (invitedHist.history || []).some(v => v.hash === countered.hash));
+const oldHist = await req(live, '/doc/history?d=' + newLink.searchParams.get('d') + '&t=' + oldToken);
+t('a replaced signing link cannot read history (' + oldHist.status + ')', oldHist.status === 404);
+const strangerHist = await req(live, '/doc/history?d=' + newLink.searchParams.get('d'));
+t('history without an account or signing link is not found (' + strangerHist.status + ')', strangerHist.status === 404);
 const tooSoon = await req(live, '/doc/sign', { method: 'POST', body: JSON.stringify({ d: newLink.searchParams.get('d'), t: newLink.searchParams.get('t'), sig: png, name: 'Bob', agree: true, hash: countered.hash }) });
 t('the invited person cannot sign before the sender approves this version (' + tooSoon.status + ')', tooSoon.status === 409);
 const accepted = await J(await req(live, '/doc/accept', { method: 'POST', headers: auth, body: JSON.stringify({ d: newLink.searchParams.get('d'), hash: countered.hash, sig: png }) }));
@@ -200,8 +206,15 @@ t('a stale counterproposal does not overwrite history (' + staleCounter.status +
 const history = await J(await req(live, '/doc/history?d=' + newLink.searchParams.get('d'), { headers: auth }));
 const hashes = (history.history || []).map(v => v.hash);
 t('version history keeps both fingerprints', history.ok && hashes.includes(validBody.hash) && hashes.includes(countered.hash) && new Set(hashes).size >= 2);
+t('the owner history keeps the agreement text', (history.history || []).some(v => v.fields && v.fields.desc === 'A smaller wall'));
+const spent = await req(live, '/doc/history?d=' + newLink.searchParams.get('d') + '&t=' + newLink.searchParams.get('t'));
+t('a used signing link cannot read history after signing (' + spent.status + ')', spent.status === 404);
 const pubAfter = await J(await req(live, '/doc/verify?id=' + newLink.searchParams.get('d')));
 t('public verify hides the negotiation', pubAfter.ok === true && pubAfter.history == null && pubAfter.finalHash === signedVersion.finalHash);
+const signedId = newLink.searchParams.get('d');
+const removed = await req(live, '/doc/cancel', { method: 'POST', headers: auth, body: JSON.stringify({ d: signedId, action: 'delete' }) });
+const goneHist = await req(live, '/doc/history?d=' + signedId, { headers: auth });
+t('deleted history is not found (' + removed.status + '/' + goneHist.status + ')', removed.status === 200 && goneHist.status === 404);
 await badDate.dispose();
 await badCache.dispose();
 

@@ -164,14 +164,20 @@ const createScript = `(async () => {
   line.children[0].value = 'Valve';
   line.children[1].value = '120.00';
   line.children[0].dispatchEvent(new Event('input', { bubbles: true }));
-  for (let n = 0; n < 4; n++) { $('next').click(); await new Promise(r => setTimeout(r, 40)); }
+  let review = '', sendReview = '';
+  for (let n = 0; n < 4; n++) {
+    $('next').click();
+    await new Promise(r => setTimeout(r, 40));
+    if (n === 2) review = ($('reviewSheet') && $('reviewSheet').textContent) || '';
+    if (n === 3) sendReview = ($('sendReview') && $('sendReview').textContent) || '';
+  }
   $('creatorAgree').checked = true;
   window.dispatchEvent(new Event('sc-step'));
   $('typeMe').click();
   $('gen').click();
   for (let i = 0; i < 40; i++) {
     const link = $('slink');
-    if (link && link.value.includes('sign.html')) return { ok: true, link: link.value, key: localStorage.getItem('sc_acct') };
+    if (link && link.value.includes('sign.html')) return { ok: true, link: link.value, key: localStorage.getItem('sc_acct'), review, sendReview, share: ($('shareState') && $('shareState').textContent) || '' };
     await new Promise(r => setTimeout(r, 150));
   }
   return { ok: false, msg: $('msg').textContent, step: $('stepLabel').textContent };
@@ -182,8 +188,56 @@ try {
   await open(ORIGIN + '/app.html#create');
   await evaluate(`localStorage.clear(); localStorage.setItem('sc_lang','en');`);
   await open(ORIGIN + '/app.html#create');
+  await evaluate(`(async () => {
+    const $ = id => document.getElementById(id);
+    const set = (id, value) => { const el = $(id); el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+    $('tpl').value = 'custom';
+    set('title', 'Extra valve');
+    set('job', 'Kitchen');
+    set('desc', 'Original valve wording');
+    set('biz', 'Ada Builds');
+    set('client', 'Bob Client');
+    set('clientContact', 'bob@example.com');
+    set('price', '120');
+    for (let n = 0; n < 3; n++) { $('next').click(); await new Promise(r => setTimeout(r, 60)); }
+  })()`);
+  await shot('v2-phase3-review-desktop.png', 1280, 800);
+  await shot('v2-phase3-review-mobile.png', 390, 844);
+  await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 640, deviceScaleFactor: 1, mobile: true });
+  const shortReview = await evaluate(`(() => {
+    const bar = document.querySelector('.stepbar');
+    const note = document.querySelector('#reviewSheet .help');
+    if (!bar || !note) return { ok: false };
+    window.scrollTo(0, Math.max(0, note.getBoundingClientRect().top + window.scrollY - 12));
+    const a = bar.getBoundingClientRect();
+    const b = note.getBoundingClientRect();
+    const overlap = !(a.bottom <= b.top + 1 || a.top >= b.bottom - 1 || a.right <= b.left + 1 || a.left >= b.right - 1);
+    return { ok: true, overlap, text: note.textContent, sticky: getComputedStyle(bar).position };
+  })()`);
+  t('23 a short screen does not cover the review warning', shortReview.ok === true && shortReview.overlap === false && /publishes/i.test(shortReview.text || '') && shortReview.sticky === 'static');
+  const shortImage = await call('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(join(art, 'v2-phase4-review-short.png'), Buffer.from(shortImage.result.data, 'base64'));
+  await open(ORIGIN + '/app.html#create');
   const created = await timed(evaluate(createScript), 20000, 'create');
   t('3 browser created a pending agreement', created.ok === true);
+  t('18 the review shows the wording before the link is created', /Original valve wording/.test(created.review || '') && /publishes this wording/i.test((created.review || '') + (created.sendReview || '')) && /Published/i.test(created.share || ''));
+  const invite = await evaluate(`(async () => {
+    document.getElementById('emailLink').click();
+    for (let i = 0; i < 20; i++) {
+      const text = document.getElementById('emailState').textContent;
+      if (text) return text;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return '';
+  })()`);
+  t('24 email is not reported as delivered when mail is not configured', /not set up/i.test(invite) && !/arrived/i.test(invite));
+  for (const [name, width, height] of [['v2-phase4-invite-desktop.png', 1280, 800], ['v2-phase4-invite-mobile.png', 390, 844]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 700 });
+    await evaluate(`(() => { const note = document.getElementById('emailState'); if (note) note.scrollIntoView({ block: 'center' }); })()`);
+    await sleep(250);
+    const image = await call('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(join(art, name), Buffer.from(image.result.data, 'base64'));
+  }
   const again = await evaluate(`(async () => {
     document.getElementById('gen').click();
     document.getElementById('gen').click();
@@ -231,6 +285,27 @@ try {
     return { text: document.getElementById('history').innerText, key: localStorage.getItem('sc_acct'), count: document.getElementById('count').textContent };
   })()`);
   t('1 returning reload keeps the same key and the same document', returned.key === key && returned.text.includes('Extra valve') && returned.text.includes('Bob Client'));
+  t('19 a pending row says sharing does not change the wording', /does not change this wording/i.test(returned.text));
+  await shot('v2-phase3-dashboard-desktop.png', 1280, 800);
+  await shot('v2-phase3-dashboard-mobile.png', 390, 844);
+  const trail = await evaluate(`(async () => {
+    const open = document.querySelector('#history .hdoc button');
+    if (!open) return { ok: false, reason: 'no row' };
+    open.click();
+    for (let i = 0; i < 30; i++) {
+      const box = document.getElementById('detailTrail');
+      const body = document.getElementById('detailBody');
+      if (box && /Version trail/.test(box.innerText) && /current version/i.test(body.innerText) && /Version 1/.test(box.innerText)) {
+        return { ok: true, text: box.innerText, fields: !/agreement text|Original valve/i.test(box.innerText) };
+      }
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return { ok: false, body: document.getElementById('detailBody') && document.getElementById('detailBody').innerText, err: document.getElementById('detailError') && document.getElementById('detailError').textContent };
+  })()`);
+  t('13 the document detail shows the current version trail', trail.ok === true && trail.fields === true);
+  await shot('v2-phase1-detail-desktop.png', 1280, 800);
+  await shot('v2-phase1-detail-mobile.png', 390, 844);
+  await evaluate(`document.getElementById('detailClose').click()`);
 
   const revised = await timed(evaluate(`(async () => {
     window.confirm = () => true;
@@ -272,6 +347,17 @@ try {
   await evaluate(`localStorage.setItem('sc_lang','en')`);
   await openFresh(originalLink);
   await expectLang('en');
+  const versionLine = await evaluate(`(async () => {
+    for (let i = 0; i < 30; i++) {
+      const line = document.getElementById('verNow');
+      if (line && /Version 1/.test(line.textContent) && !document.getElementById('review').hidden) return line.textContent;
+      await new Promise(r => setTimeout(r, 150));
+    }
+    return '';
+  })()`);
+  t('20 the signing page names the exact version', /Version 1/.test(versionLine) && /exact version/i.test(versionLine));
+  await shot('v2-phase3-sign-desktop.png', 1280, 800);
+  await shot('v2-phase3-sign-mobile.png', 390, 844);
   const signed = await timed(evaluate(`(async () => {
     for (let i = 0; i < 30; i++) { if (!document.getElementById('review').hidden) break; await new Promise(r => setTimeout(r, 150)); }
     document.getElementById('agree').checked = true;
@@ -378,6 +464,116 @@ try {
   t('11 API failure explains the problem and does not sign the browser out', /not an empty list/i.test(failedList.error) && failedList.key === key && !/signed out/i.test(failedList.count));
   await open(ORIGIN + '/__sim?down=0');
   await open(ORIGIN + '/app.html#docs');
+  const photoUrl = 'data:image/png;base64,' + readFileSync(join(root, 'worker/test/sig.png')).toString('base64');
+  const draftUi = await evaluate(`(async () => {
+    location.hash = '#create';
+    const set = (id, value) => { const el = document.getElementById(id); el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); };
+    set('title', 'Unsent draft');
+    set('job', 'Kitchen');
+    set('desc', 'Draft wording');
+    set('biz', 'Ada Builds');
+    set('client', 'Bob Client');
+    set('clientContact', 'bob@example.com');
+    set('price', '15.00');
+    const raw = atob(${JSON.stringify(photoUrl)}.split(',')[1]);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    const blob = new Blob([bytes], { type: 'image/png' });
+    const file = new File([blob], 'valve.png', { type: 'image/png' });
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    const input = document.getElementById('photos');
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    for (let i = 0; i < 30; i++) { if (document.querySelector('#thumbs img')) break; await new Promise(r => setTimeout(r, 100)); }
+    document.getElementById('saveDraft').click();
+    for (let i = 0; i < 30; i++) {
+      if (/nobody can open it/i.test(document.getElementById('draftNote').textContent)) break;
+      await new Promise(r => setTimeout(r, 150));
+    }
+    set('desc', 'Edited draft wording');
+    document.getElementById('saveDraft').click();
+    await new Promise(r => setTimeout(r, 400));
+    location.hash = '#docs';
+    for (let i = 0; i < 30; i++) {
+      const text = document.getElementById('history').innerText;
+      if (text.includes('Unsent draft') && text.includes('Edit draft')) {
+        const card = [...document.querySelectorAll('#history .hdoc')].find(el => el.innerText.includes('Unsent draft'));
+        toast('Draft saved on the server. Nobody can open it until you create the signing link.');
+        const toastEl = document.getElementById('sctoast');
+        const a = toastEl.getBoundingClientRect();
+        const overlap = [...document.querySelectorAll('.app-nav a, #history .hdoc button, .app-main h1, #cc button')].filter(el => {
+          const b = el.getBoundingClientRect();
+          if (b.width < 2 || b.height < 2) return false;
+          return !(a.bottom <= b.top + 1 || a.top >= b.bottom - 1 || a.right <= b.left + 1 || a.left >= b.right - 1);
+        }).map(el => el.textContent.trim().slice(0, 40));
+        return { ok: true, text: card ? card.innerText : text, share: card ? card.innerText.includes('Share link') : false, verify: card ? card.innerText.includes('Public verify') : false, overlap };
+      }
+      await new Promise(r => setTimeout(r, 150));
+    }
+    return { ok: false, note: document.getElementById('draftNote').textContent, msg: document.getElementById('msg').textContent, text: document.getElementById('history').innerText };
+  })()`);
+  t('14 a server draft is listed without a signing link', draftUi.ok === true && /Draft, not sent/.test(draftUi.text || '') && draftUi.share === false && draftUi.verify === false);
+  t('15 the notice does not cover the document controls', draftUi.ok === true && Array.isArray(draftUi.overlap) && draftUi.overlap.length === 0);
+  await shot('v2-phase11-toast-desktop.png', 1280, 800);
+  await shot('v2-phase11-toast-mobile.png', 390, 844);
+  const compared = await evaluate(`(async () => {
+    const open = [...document.querySelectorAll('#history .hdoc button')].find(el => el.textContent.includes('Unsent draft'));
+    if (!open) return { ok: false, reason: 'no row' };
+    open.click();
+    for (let i = 0; i < 30; i++) {
+      const box = document.getElementById('detailCompare');
+      if (box && /Changed/.test(box.innerText)) { box.scrollIntoView({ block: 'start' }); return { ok: true, text: box.innerText }; }
+      await new Promise(r => setTimeout(r, 150));
+    }
+    return { ok: false, text: (document.getElementById('detailBody') || {}).innerText || '' };
+  })()`);
+  t('25 stored draft versions are compared without changing the agreement', compared.ok === true && /Edited draft wording/.test(compared.text || '') && /not changed/i.test(compared.text || ''));
+  for (const [name, width, height] of [['v2-phase4-compare-desktop.png', 1280, 800], ['v2-phase4-compare-mobile.png', 390, 844]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 700 });
+    await evaluate(`(() => { const box = document.getElementById('detailCompare'); if (box) box.scrollIntoView({ block: 'start' }); })()`);
+    await sleep(250);
+    const image = await call('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(join(art, name), Buffer.from(image.result.data, 'base64'));
+  }
+  const photoUi = await evaluate(`(async () => {
+    const edit = [...document.querySelectorAll('#history button')].find(el => el.textContent.trim() === 'Edit draft');
+    if (!edit) return { ok: false, reason: 'no edit' };
+    edit.click();
+    for (let i = 0; i < 30; i++) {
+      const img = document.querySelector('#thumbs img');
+      const n = document.querySelectorAll('#thumbs img').length;
+      if (img && n > 0 && !document.getElementById('view-create').hidden) {
+        document.querySelectorAll('#formbox .step').forEach(s => { s.hidden = s.dataset.step !== '3'; });
+        img.scrollIntoView({ block: 'center' });
+        return { ok: true, n };
+      }
+      await new Promise(r => setTimeout(r, 150));
+    }
+    return { ok: false, n: document.querySelectorAll('#thumbs img').length, hidden: document.getElementById('view-create').hidden };
+  })()`);
+  t('16 the draft editor reloads the saved photo', photoUi.ok === true && photoUi.n === 1);
+  for (const [name, width, height] of [['v2-phase11-draft-photo-desktop.png', 1280, 800], ['v2-phase11-draft-photo-mobile.png', 390, 844]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 700 });
+    await evaluate(`(() => { document.querySelectorAll('#formbox .step').forEach(s => { s.hidden = s.dataset.step !== '3'; }); const box = document.getElementById('thumbs'); const y = box.getBoundingClientRect().top + window.scrollY - 16; window.scrollTo(0, Math.max(0, y)); })()`);
+    await sleep(400);
+    const image = await call('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(join(art, name), Buffer.from(image.result.data, 'base64'));
+  }
+  await evaluate(`window.confirm = () => true; location.hash = '#account';`);
+  await sleep(300);
+  const signedOut = await evaluate(`(() => {
+    document.getElementById('signout').click();
+    return { key: localStorage.getItem('sc_acct'), field: document.getElementById('akey').value, note: document.getElementById('kmsg').textContent };
+  })()`);
+  t('17 sign out removes the key from this browser', signedOut.key == null && signedOut.field === '' && /no longer stored/i.test(signedOut.note || ''));
+  for (const [name, width, height] of [['v2-phase2-signout-desktop.png', 1280, 800], ['v2-phase2-signout-mobile.png', 390, 844]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 700 });
+    await evaluate(`(() => { const note = document.getElementById('kmsg'); if (note) note.scrollIntoView({ block: 'center' }); })()`);
+    await sleep(300);
+    const image = await call('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(join(art, name), Buffer.from(image.result.data, 'base64'));
+  }
   await evaluate(`localStorage.setItem('sc_acct', JSON.stringify({ id: 'notarealaccount000000', key: '${'k'.repeat(43)}' }))`);
   await open(ORIGIN + '/app.html?rejected=1#docs');
   const rejected = await evaluate(`(async () => {

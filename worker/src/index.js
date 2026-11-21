@@ -204,15 +204,18 @@ export default {
       if (P === '/account/identity/provider' && req.method === 'POST') return IDV.providerResult(req, env, h);
       if (P === '/doc/get' && req.method === 'GET') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.getForSigning(url, env, h); }
       if (P === '/doc/sign' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.signDoc(req, env, h, ip, ipHash); }
-      if (P === '/doc/pdf' && req.method === 'GET') return D.pdfResponse(req, url, env, h);
-      if (P === '/doc/status' && req.method === 'GET') return D.docStatus(req, url, env, h);
+      if (P === '/doc/pdf' && req.method === 'GET') return D.pdfResponse(req, url, env, h, ip);
+      if (P === '/doc/status' && req.method === 'GET') return D.docStatus(req, url, env, h, ip);
       if (P === '/doc/decline' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.declineDoc(req, env, h, ip, ipHash); }
       if (P === '/doc/templates' && req.method === 'GET') return D.templateCatalogue(req, env, h);
-      if (P === '/doc/counter' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.counterDoc(req, env, h, await D.auth(req, env)); }
-      if (P === '/doc/history' && req.method === 'GET') return D.historyDoc(req, url, env, h, await D.auth(req, env));
+      if (P === '/doc/counter' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); const who = await D.auth(req, env); if (!who && (req.headers.get('Authorization') || '').startsWith('Bearer ') && D.noteAuthFailure(ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.counterDoc(req, env, h, who); }
+      if (P === '/doc/history' && req.method === 'GET') { const who = await D.auth(req, env); if (!who && (req.headers.get('Authorization') || '').startsWith('Bearer ') && D.noteAuthFailure(ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.historyDoc(req, url, env, h, who); }
       if (P === '/doc/verify' && req.method === 'GET') { if (rateLimited('vf:' + ip, 30)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.verifyDoc(url, env, h); }
       const acct = await D.auth(req, env);
-      if (!acct) return json({ ok: false, error: 'auth' }, 401, h);
+      if (!acct) {
+        if ((req.headers.get('Authorization') || '').startsWith('Bearer ') && D.noteAuthFailure(ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h);
+        return json({ ok: false, error: 'auth' }, 401, h);
+      }
       if (P === '/account/me' && req.method === 'GET') return D.me(env, acct, h, url);
       if (P === '/account/identity' && req.method === 'GET') return IDV.read(env, acct, h);
       if (P === '/account/identity/start' && req.method === 'POST') return IDV.start(req, env, acct, h);
@@ -220,6 +223,11 @@ export default {
       if ((P === '/account/paypal-order' || P === '/account/paypal-capture') && req.method === 'POST') { if (rateLimited('o:' + ip, 10)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return P === '/account/paypal-order' ? PP.createOrder(req, env, h, acct, json) : PP.captureOrder(req, env, h, acct, json); }
       if (P === '/account/paypal-sub' && req.method === 'POST') { if (rateLimited('p:' + ip, 10)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return PP.claimSub(req, env, h, acct, json); }
       if (P === '/doc/create' && req.method === 'POST') { if (rateLimited('c:' + ip, 15)) return json({ ok: false, error: 'Too many documents too fast, wait a minute.' }, 429, h); return D.createDoc(req, env, h, ip, ipHash, acct); }
+      if (P === '/doc/draft' && req.method === 'GET') return D.readDraft(url, env, h, acct);
+      if (P === '/doc/draft' && req.method === 'POST') { if (rateLimited('draf:' + ip, 30)) return json({ ok: false, error: 'Too many documents too fast, wait a minute.' }, 429, h); return D.saveDraft(req, env, h, acct); }
+      if (P === '/doc/send' && req.method === 'POST') { if (rateLimited('c:' + ip, 15)) return json({ ok: false, error: 'Too many documents too fast, wait a minute.' }, 429, h); return D.sendDraft(req, env, h, ipHash, acct); }
+      if (P === '/doc/invite' && req.method === 'POST') { if (rateLimited('inv:' + ip, 8)) return json({ ok: false, error: 'Too many invitations, wait a minute.' }, 429, h); return D.inviteDoc(req, env, h, acct); }
+      if (P === '/doc/compare' && req.method === 'GET') return D.compareDoc(url, env, h, acct);
       if (P === '/doc/cancel' && req.method === 'POST') return D.cancelDoc(req, env, h, acct);
       if (P === '/doc/accept' && req.method === 'POST') return D.acceptDoc(req, env, h, acct);
       return json({ error: 'not found' }, 404, h);

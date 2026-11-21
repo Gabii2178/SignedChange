@@ -1,4 +1,4 @@
-function toast(t,ms){let e=document.getElementById('sctoast');if(!e){e=document.createElement('div');e.id='sctoast';e.className='toast';e.setAttribute('role','status');document.body.appendChild(e)}e.textContent=t;e.hidden=false;clearTimeout(e._t);e._t=setTimeout(()=>{e.hidden=true},ms||5000)}
+function toast(t,ms){let e=document.getElementById('sctoast');if(!e){e=document.createElement('div');e.id='sctoast';e.className='toast';e.setAttribute('role','status')}const home=document.querySelector('.app-main')||document.body;if(e.parentNode!==home)home.insertBefore(e,home.firstChild);e.textContent=t;e.hidden=false;clearTimeout(e._t);e._t=setTimeout(()=>{e.hidden=true},ms||5000)}
 'use strict';
 (function(){
 const $=i=>document.getElementById(i),SITE='https://signedchange-app.surge.sh';
@@ -109,9 +109,10 @@ function hilite(){let any=[];['job','desc','payCustom'].forEach(k=>{const v=$(k)
 function clearErr(){document.querySelectorAll('[aria-invalid]').forEach(e=>e.removeAttribute('aria-invalid'));document.querySelectorAll('.ferr').forEach(e=>e.textContent='')}
 function ferr(id,t){const el=$(id),e=$(id+'-e');if(el){el.setAttribute('aria-invalid','true')}if(e)e.textContent=t;msg(t);if(el&&el.focus){el.focus();el.scrollIntoView({block:'center',behavior:'smooth'})}return false}
 // ---- draft autosave ----
-let dT=0,loading=true;function draft(){if(loading)return;clearTimeout(dT);dT=setTimeout(()=>{try{localStorage.setItem(DK,JSON.stringify({...read(),at:Date.now()}));$('draftNote').textContent='Draft saved on this device.'}catch(e){}},600)}
+let dT=0,loading=true,draftId='',draftHash='';
+function markDraft(id,hash){draftId=id||'';draftHash=hash||'';const box=$('formbox');if(box)box.dataset.serverDraft=draftId?'1':'';}function draft(){if(loading)return;clearTimeout(dT);dT=setTimeout(()=>{try{localStorage.setItem(DK,JSON.stringify({...read(),at:Date.now(),draftId,draftHash}));$('draftNote').textContent=draftId?(window.scT?scT('draft.saved'):'Draft saved on the server. Nobody can open it until you create the signing link.'):(window.scT?scT('draft.device'):'Draft saved on this device.')}catch(e){}},600)}
 function read(){const f={};FK.forEach(k=>f[k]=($(k).value||'').trim());f.lines=lines();return f}
-$('clearDraft').addEventListener('click',()=>{if(!confirm('Clear the form and the saved draft?'))return;localStorage.removeItem(DK);['title','job','desc','client','clientCo','clientRole','clientContact','contractDate','origAmount','price','taxRate','newDate','payCustom','payMethod'].forEach(k=>$(k).value='');
+$('clearDraft').addEventListener('click',()=>{if(!confirm('Clear the form and the saved draft?'))return;localStorage.removeItem(DK);markDraft('','');['title','job','desc','client','clientCo','clientRole','clientContact','contractDate','origAmount','price','taxRate','newDate','payCustom','payMethod'].forEach(k=>$(k).value='');
  $('title').value='Signed Change Record';$('daysAdded').value='0';$('priceDir').value='inc';$('payTerms').value='';setLines([]);$('date').valueAsDate=new Date();photos=[];thumbs();me.clear();other.clear();clearErr();sync();$('draftNote').textContent='Draft cleared.'});
 document.querySelectorAll('#formbox input,#formbox textarea,#formbox select').forEach(e=>{if(e.id!=='tpl'&&e.type!=='file')e.addEventListener('input',()=>{if(e.getAttribute('aria-invalid')){e.removeAttribute('aria-invalid');const x=$(e.id+'-e');if(x)x.textContent=''}sync();if(['job','desc','payCustom'].includes(e.id))hilite()})});
 // ---- photos (compressed in the browser) ----
@@ -172,19 +173,22 @@ function applyDocFind(){const input=$('docFind');if(!input)return;const q=input.
 function hist(docs,fresh){fresh=fresh||[];const L=$('history');L.textContent='';if(!docs.length){const p=document.createElement('p');p.className='small';p.textContent=window.scT?scT('list.empty'):'No documents yet.';L.appendChild(p);return}const lk=links();
  docs.forEach(d=>{const c=document.createElement('div');c.className='card hdoc';c.dataset.find=((d.title||'')+' '+(d.client||'')+' '+(d.status||'')+' '+(d.coNo||'')).toLowerCase();c.dataset.status=d.status||'';const open=document.createElement('button');open.type='button';open.className='btn ghost';open.textContent=(d.coNo?'CO #'+d.coNo+' · ':'')+d.title+' – '+d.client;open.addEventListener('click',()=>showDetail(d));c.appendChild(open);
   if(fresh.includes(d.id)){const nb=document.createElement('span');nb.className='badge wait';nb.textContent='NEW';open.appendChild(document.createTextNode(' '));open.appendChild(nb)}
-  const known=['signed','pending','declined','cancelled','confirming'];
+  const known=['signed','pending','declined','cancelled','confirming','draft'];
   const label=window.scT&&known.includes(d.status)?scT('status.'+d.status):d.status;
-  const st={signed:['ok',label],pending:['wait',label],declined:['no',label],cancelled:['off',label],confirming:['wait',label]}[d.status]||['off',label];
+  const st={signed:['ok',label],pending:['wait',label],declined:['no',label],cancelled:['off',label],confirming:['wait',label],draft:['wait',label]}[d.status]||['off',label];
   const bd=document.createElement('span');bd.className='stb '+st[0];bd.textContent=st[1];const s=document.createElement('p');s.className='small';
   const rawAmt=d.total!=null?d.total:d.price;c.dataset.currency=d.currency||'';c.dataset.amount=String(rawAmt==null?'':rawAmt);const shown=window.scFormatMoney?scFormatMoney(Math.abs(Number(rawAmt)||0),d.currency):(d.currency||'')+' '+rawAmt;const sign=Number(rawAmt)<0?'−':Number(rawAmt)>0?'+':'';
   const when=window.scFormatDay?scFormatDay(d.date):d.date;const exp=d.status==='pending'&&d.expires?(window.scFormatDay?scFormatDay(d.expires):d.expires.slice(0,10)):'';
-  s.append(bd,document.createTextNode(` ${sign}${shown} · ${when}`+(exp?' · '+exp:'')));c.appendChild(s);
+  s.append(bd,document.createTextNode(` ${sign}${shown} · ${when}`+(exp?' · '+exp:'')+(d.version?' · '+(window.scT?scT('app.versionShort',{n:d.version}):('Version '+d.version)):'')));c.appendChild(s);
+  const nextKey={draft:'list.next.draft',pending:'list.next.pending',signed:'list.next.signed',declined:'list.next.declined',cancelled:'list.next.cancelled',confirming:'list.next.confirming'}[d.status];
+  if(nextKey){const np=document.createElement('p');np.className='small';np.textContent=window.scT?scT(nextKey):'';c.appendChild(np);}
   if(d.status==='declined'&&d.declineReason){const q=document.createElement('blockquote');q.className='reason';q.textContent='Their reason: “'+d.declineReason+'”';c.appendChild(q)}
   const left=d.expires?(new Date(d.expires)-Date.now())/864e5:99;
   if(d.status==='pending'&&left<3){const w=document.createElement('p');w.className='small warnx';w.textContent=`⚠️ The signing link expires in ${Math.max(0,Math.ceil(left))} day(s).`;c.appendChild(w)}
   const btn=(t,f,g)=>{const x=document.createElement('button');x.type='button';x.className='btn sm'+(g?' ghost':'');x.textContent=t;x.addEventListener('click',f);c.appendChild(x);c.appendChild(document.createTextNode(' '))};
   if(d.status!=='cancelled')btn(d.status==='signed'?'Download PDF':'Download draft',()=>dl(d.id),d.status!=='signed');
   if(d.status==='pending'&&lk[d.id])btn(left<3?'Send reminder':'Share link again',()=>showShare(lk[d.id],d.client,d.id,left<3),1);
+  if(d.status==='draft')btn(window.scT?scT('draft.edit'):'Edit draft',()=>editDraft(d),1);
   if(d.fields)btn(d.status==='declined'?'Revise & resend':'Duplicate',()=>dup(d),1);
   if(d.status==='pending')btn('Cancel',async()=>{if(!confirm('Cancel this document? The link will stop working.'))return;const r=await api('/doc/cancel',{method:'POST',body:JSON.stringify({d:d.id})});
    if(r.ok){toast(window.scT?scT('cancel.done'):'Cancelled.');refresh()}
@@ -193,10 +197,10 @@ function hist(docs,fresh){fresh=fresh||[];const L=$('history');L.textContent='';
   btn('Delete',async()=>{if(!confirm('Delete "'+d.title+' – '+d.client+'" permanently? The PDF, photos and verify page will be removed from our server. This cannot be undone.'))return;
    const r=await api('/doc/cancel',{method:'POST',body:JSON.stringify({d:d.id,action:'delete'})});if(r.ok||r._s===404){const l=links();delete l[d.id];localStorage.setItem(LK,JSON.stringify(l));toast(r.ok?(window.scT?scT('delete.done'):'Document deleted.'):(window.scT?scT('delete.already'):'Already deleted.'));refresh()}else if(r._s===503)toast(window.scT?scT('delete.unknown'):"We can't confirm this document right now.");else if(r._s===401)toast(window.scT?scT('pdf.auth'):'This account key was not accepted.');else if(r._s===403)toast(window.scT?scT('pdf.forbid'):'This account cannot delete that document.');else toast(r.error||'Could not delete.');},1);
   c.lastChild.previousSibling.classList.add('danger');
-  const vl=document.createElement('a');vl.href='verify.html?id='+d.id;vl.className='small vlink';vl.textContent='Public verify page';vl.target='_blank';vl.rel='noopener';c.appendChild(vl);
+  if(d.status!=='draft'){const vl=document.createElement('a');vl.href='verify.html?id='+d.id;vl.className='small vlink';vl.textContent='Public verify page';vl.target='_blank';vl.rel='noopener';c.appendChild(vl);}
   L.appendChild(c)});applyDocFind();if($('docFind')&&!$('docFind')._wired){$('docFind')._wired=1;$('docFind').addEventListener('input',applyDocFind);if($('docStatus'))$('docStatus').addEventListener('change',applyDocFind);}}
 async function showDetail(d){const box=$('detail');if(!box)return;box.hidden=false;$('history').hidden=true;$('detailTitle').textContent=d.title||'Document';$('detailCrumb').textContent=(d.title||'Document').slice(0,32);$('detailCrumb').title=d.title||'';
- const words={signed:'Signed',pending:'Waiting for signature',declined:'Declined',cancelled:'Cancelled',confirming:'Confirming the stored record'};$('detailBadge').innerHTML='';const b=document.createElement('span');b.className='badge '+({signed:'ok',pending:'wait',declined:'no',cancelled:'off',confirming:'wait'}[d.status]||'off');b.textContent=(window.scT&&words[d.status]?scT('status.'+d.status):words[d.status])||d.status;$('detailBadge').appendChild(b);
+ const words={signed:'Signed',pending:'Waiting for signature',declined:'Declined',cancelled:'Cancelled',confirming:'Confirming the stored record',draft:'Draft, not sent'};$('detailBadge').innerHTML='';const b=document.createElement('span');b.className='badge '+({signed:'ok',pending:'wait',declined:'no',cancelled:'off',confirming:'wait',draft:'wait'}[d.status]||'off');b.textContent=(window.scT&&words[d.status]?scT('status.'+d.status):words[d.status])||d.status;$('detailBadge').appendChild(b);
  $('detailError').textContent='';$('detailBody').textContent='Checking this document…';
  const j=await api('/doc/status?d='+encodeURIComponent(d.id));
  if(j._s===503){$('detailBody').textContent='';$('detailError').textContent='We can’t confirm this document right now.';return}
@@ -207,11 +211,30 @@ async function showDetail(d){const box=$('detail');if(!box)return;box.hidden=fal
  const f=d.fields||{};$('detailBody').textContent='';const dl=document.createElement('dl');dl.className='rows';
  const row=(a,c)=>{const dt=document.createElement('dt');dt.textContent=a;const dd=document.createElement('dd');dd.textContent=c||'—';dl.append(dt,dd)};
  row('From',f.biz);row('To',f.client||d.client);row('Change',f.desc);row('Amount',d.currency+' '+(d.total!=null?d.total:d.price));row('Date',f.date||d.date);
- $('detailBody').appendChild(dl)}
+ $('detailBody').appendChild(dl);
+ const trail=document.createElement('section');trail.id='detailTrail';const heading=document.createElement('h3');heading.textContent=window.scT?scT('app.trail'):'Version trail';trail.appendChild(heading);
+ const histRes=await api('/doc/history?d='+encodeURIComponent(d.id));
+ if(!histRes.ok){const p=document.createElement('p');p.className='small';p.textContent=window.scT?scT('app.trail.down'):'The version trail is unavailable right now.';trail.appendChild(p);}
+ else{const current=document.createElement('p');current.className='small';const n=histRes.version||1;current.textContent=window.scT?scT('app.version',{n}):('Version '+n+' is the current version.');trail.appendChild(current);
+  const ul=document.createElement('ul');(histRes.history||[]).forEach(v=>{const li=document.createElement('li');const who=v.by==='invitee'?(window.scT?scT('sign.who.invitee'):'invited person'):(window.scT?scT('sign.who.sender'):'sender');li.textContent=window.scT?scT('sign.history',{n:v.n,who,action:v.action||'create',date:(v.at||'').slice(0,10)}):('Version '+v.n+' · '+who+' · '+(v.action||'create')+' · '+(v.at||'').slice(0,10));if(histRes.hash&&v.hash===histRes.hash)li.dataset.current='1';ul.appendChild(li)});trail.appendChild(ul);
+  if(histRes.hash){const fp=document.createElement('p');fp.className='small';fp.textContent=(window.scT?scT('app.fingerprint'):'Fingerprint')+' '+String(histRes.hash).slice(0,16);trail.appendChild(fp)}
+  const withFields=(histRes.history||[]).filter(v=>v&&v.fields&&v.hash);
+  const currentRow=withFields.filter(v=>v.hash===histRes.hash).pop();
+  const earlierRow=[...withFields].reverse().find(v=>currentRow&&v.hash!==currentRow.hash);
+  if(currentRow&&earlierRow){const cmp=await api('/doc/compare?d='+encodeURIComponent(d.id)+'&left='+encodeURIComponent(earlierRow.hash)+'&right='+encodeURIComponent(currentRow.hash));
+   const box=document.createElement('section');box.id='detailCompare';const h3=document.createElement('h3');h3.textContent=window.scT?scT('compare.title'):'What changed';box.appendChild(h3);
+   const cap=document.createElement('p');cap.className='small';cap.textContent=(window.scT?scT('compare.which',{left:earlierRow.action||'earlier',right:currentRow.action||'current'}):('Comparing '+ (earlierRow.action||'earlier')+' with '+(currentRow.action||'current')+'. The stored agreement was not changed.'));box.appendChild(cap);
+   if(!cmp.ok){const p=document.createElement('p');p.className='small';p.textContent=cmp.error||(window.scT?scT('compare.missing'):'That version has no stored fields to compare.');box.appendChild(p);}
+   else if(!(cmp.changes||[]).length){const p=document.createElement('p');p.className='small';p.textContent=window.scT?scT('compare.same'):'Those stored versions use the same fields.';box.appendChild(p);}
+   else{const ul=document.createElement('ul');(cmp.changes||[]).forEach(change=>{const li=document.createElement('li');li.className=change.kind+(change.money?' money':'')+(change.schedule?' schedule':'');const label=change.field;const word=change.kind==='added'?(window.scT?scT('compare.added'):'Added'):change.kind==='removed'?(window.scT?scT('compare.removed'):'Removed'):(window.scT?scT('compare.changed'):'Changed');li.textContent=change.kind==='changed'?word+' '+label+': '+change.from+' → '+change.to:word+' '+label+': '+(change.to||change.from);ul.appendChild(li)});box.appendChild(ul);}
+   trail.appendChild(box);}
+ }
+ $('detailBody').appendChild(trail)}
 if($('detailClose'))$('detailClose').addEventListener('click',()=>{$('detail').hidden=true;$('history').hidden=false});
 if($('nextPage'))$('nextPage').addEventListener('click',()=>{const c=$('nextPage').dataset.cursor;if(!c)return;pageCursors=pageCursors.slice(0,pageIndex+1);pageCursors.push(c);pageIndex++;refresh(c)});
 if($('prevPage'))$('prevPage').addEventListener('click',()=>{if(pageIndex<1)return;pageIndex--;refresh(pageCursors[pageIndex]||undefined)});
-function dup(d){if($('desc').value.trim()&&!confirm('Replace the form with a copy of this document?'))return;const f={...d.fields};
+function editDraft(d){markDraft(d.id,d.hash||'');const f={...d.fields};setF({priceDir:'inc',payTerms:'',...f,lines:f.lines||[]});photos=[];thumbs();location.hash='create';$('draftNote').textContent=window.scT?scT('draft.saved'):'Draft saved on the server. Nobody can open it until you create the signing link.';api('/doc/draft?d='+encodeURIComponent(d.id)).then(j=>{if(draftId!==d.id||!j.ok||!Array.isArray(j.attachments))return;photos=j.attachments.filter(Boolean);thumbs()}).catch(()=>{});toast(window.scT?scT('draft.edit'):'Edit draft');}
+function dup(d){if($('desc').value.trim()&&!confirm('Replace the form with a copy of this document?'))return;markDraft('','');const f={...d.fields};
  setF({priceDir:'inc',payTerms:'',...f,date:new Date().toISOString().slice(0,10),lines:f.lines||[]});location.hash='create';toast(d.status==='signed'||d.status==='cancelled'?'Copied into a new form. The finished record is not changed.':d.status==='declined'?'Copied. Edit it to address their reason, then sign and send again.':'Copied into the form. Edit and sign to create a new document.');hilite()}
 async function dl(id){const r=await fetch(API+'/doc/pdf?d='+encodeURIComponent(id),{headers:H()});if(!r.ok){toast(r.status===409?"This copy doesn’t match the stored record.":r.status===503?"We can’t confirm this document right now.":r.status===404?'That PDF is not available.':r.status===401?'This account key was not accepted.':r.status===403?'This account cannot download that PDF.':'Could not download the PDF. Please try again.');return}
  const bl=await r.blob(),cd=r.headers.get('Content-Disposition')||'',m=/filename="([^"]+)"/.exec(cd),a=document.createElement('a');a.href=URL.createObjectURL(bl);a.download=m?m[1]:'signedchange.pdf';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000)}
@@ -223,15 +246,25 @@ function watch(id){clearInterval(poll);let k=0;$('live').className='live';$('liv
   else if(j.status==='cancelled')clearInterval(poll)};
  tick();
  poll=setInterval(async()=>{if(++k>360||document.hidden&&k%6)return k>360&&clearInterval(poll);await tick()},5000)}
-function showShare(url,client,id,remind){$('share').hidden=false;$('slink').value=url;if(window.scTrack)scTrack('share_sign_link');
+function showShare(url,client,id,remind){$('share').hidden=false;$('slink').value=url;if($('shareState'))$('shareState').textContent=remind?(window.scT?scT('share.reminder'):'This reminder uses the same link. It does not change the wording.'):(window.scT?scT('share.published'):'Published. This link opens this exact version. Keep it; the server does not store the link.');if(window.scTrack)scTrack('share_sign_link');
  const t=remind?`Hi ${client}, a reminder: the signing link for our agreed change expires soon. Please review and sign (or ask for changes) here: ${url}`:`Hi ${client}, please review and sign our agreed change here (takes 1 minute, no app needed): ${url}`;
  $('wa').href='https://wa.me/?text='+encodeURIComponent(t);const cc=(state&&state.docs.find(x=>x.id===id)||{}).fields;const to=cc&&/@/.test(cc.clientContact)?cc.clientContact:'';
  $('em').href='mailto:'+encodeURIComponent(to)+'?subject='+encodeURIComponent(remind?'Reminder: please sign our agreed change':'Please sign: agreed change')+'&body='+encodeURIComponent(t);$('share').scrollIntoView({behavior:'smooth'});if(id)watch(id)}
 $('copy').addEventListener('click',()=>{navigator.clipboard.writeText($('slink').value).then(()=>{$('copy').textContent='Copied ✓'})});
+let emailSending=false;
+if($('emailLink'))$('emailLink').addEventListener('click',async()=>{if(emailSending)return;const raw=$('slink').value||'';let parsed;try{parsed=new URL(raw.replace('#','?'),location.origin)}catch(e){parsed=null}
+ const id=parsed&&parsed.searchParams.get('d'),token=parsed&&parsed.searchParams.get('t');
+ if(!id||!token){if($('emailState'))$('emailState').textContent=window.scT?scT('invite.notset'):'Email is not set up on this server. Copy the link instead.';return}
+ emailSending=true;$('emailLink').disabled=true;
+ try{const j=await api('/doc/invite',{method:'POST',body:JSON.stringify({d:id,t:token})});
+  const say=j.duplicate?(window.scT?scT('invite.duplicate'):'That address was already invited for this link. No second invitation was created.'):j.accepted&&j.transport==='fake'?(window.scT?scT('invite.fake'):'This server recorded the invitation for a test mail service. That is not proof the email arrived. The link is still in the box.'):j.emailed?(window.scT?scT('invite.sent'):'The invitation email was accepted by the mail service.'):(window.scT?scT('invite.notset'):'Email is not set up on this server. Copy the link, or use Email or WhatsApp above.');
+  if($('emailState'))$('emailState').textContent=say;}
+ catch(e){if($('emailState'))$('emailState').textContent=window.scT?scT('invite.failed'):'The invitation was not sent. The document was not changed. Copy the link instead.'}
+ emailSending=false;$('emailLink').disabled=false});
 if(navigator.share)$('nshare').hidden=false;$('nshare').addEventListener('click',()=>navigator.share({title:'Please sign',url:$('slink').value}).catch(()=>{}));
 let sentKey='',creating=false;
 function payloadKey(mode,f,tplKey){return mode+'\n'+tplKey+'\n'+JSON.stringify(f)}
-$('gen').addEventListener('click',async()=>{if(creating)return;msg('');clearErr();const mode=modeSel(),g=$('gen');const f=read();
+function formReady(f,mode,needSig){msg('');clearErr();
  if(!f.biz)return ferr('biz','Please type your name.');if(!f.client)return ferr('client','Please type the other party\'s name.');
  if(mode==='remote'){if(!f.clientContact)return ferr('clientContact','Add their email or phone so the signing link can reach them.');
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.clientContact)&&(f.clientContact.replace(/\D/g,'').length<6||/[^\d\s+().-]/.test(f.clientContact)))return ferr('clientContact','Use an email (name@example.com) or a phone number.')}
@@ -240,18 +273,28 @@ $('gen').addEventListener('click',async()=>{if(creating)return;msg('');clearErr(
  if(f.origAmount&&!/^\d{1,9}([.,]\d{1,2})?$/.test(f.origAmount))return ferr('origAmount','Original amount should be a number like 5000.00.');
  if(f.taxRate&&!(/^\d{1,3}([.,]\d{1,3})?$/.test(f.taxRate)&&n(f.taxRate)<=100))return ferr('taxRate','Tax rate should be between 0 and 100.');
  if(f.payTerms==='custom'&&!f.payCustom)return ferr('payCustom','Describe the custom payment terms.');
- if(!me.signed)return ferr('sigMe','Please sign in the "Your signature" box (or tap "Type my name instead").');if(mode==='inperson'&&!other.signed)return ferr('sigOther','The other party must sign in their box.');
+ if(needSig&&!me.signed)return ferr('sigMe','Please sign in the "Your signature" box (or tap "Type my name instead").');if(needSig&&mode==='inperson'&&!other.signed)return ferr('sigOther','The other party must sign in their box.');
+ return true}
+function draftBody(f){const tplKey=(ts.value||'custom').startsWith('u:')?'custom':(ts.value||'custom');return {v:3,template:tplKey,tz:TZ,fields:f,d:draftId||undefined,baseHash:draftHash||undefined,attachments:photos.slice()}}
+function explainDraft(j){if(j._s===409){msg(/reload/i.test(j.error||'')?(window.scT?scT('draft.conflict'):'This draft changed. Reload it before saving again.'):(window.scT?scT('draft.sent'):'This version was already sent. It was not changed.'));return}
+ if(j._s===402){msg(j.message||'Free limit reached.');location.hash='buy';return}
+ if(j._s===429){msg(window.scT?scT('limit.fast'):'Too many documents too fast.');return}
+ if(j._s===503){msg(window.scT?scT('create.uncertain'):"We can't confirm this document right now.");return}
+ if(j._s===401){localStorage.removeItem(AK);acct=null;if($('akey'))$('akey').value='';msg(window.scT?scT('session.rejected'):'This account key was not accepted. This browser is signed out.');return}
+ if(j.field&&$(j.field))ferr(j.field,j.error);else msg(j.error||'Something went wrong. Please try again.');if(j.placeholders)hilite()}
+$('saveDraft').addEventListener('click',async()=>{if(creating)return;const f=read();if(!formReady(f,modeSel(),false))return;creating=true;const btn=$('saveDraft');btn.disabled=true;
+ try{await ensure();const j=await api('/doc/draft',{method:'POST',body:JSON.stringify(draftBody(f))});
+  if(!j.ok)explainDraft(j);else{markDraft(j.id,j.hash);$('draftNote').textContent=window.scT?scT('draft.saved'):'Draft saved on the server. Nobody can open it until you create the signing link.';toast($('draftNote').textContent);refresh()}}
+ catch(e){const m=e&&e.message||'';msg(/fetch|network|Failed/i.test(m)||!m?(window.scT?scT('net.draft'):'Network error. Your draft is still on this device.'):m)}
+ creating=false;btn.disabled=false});
+$('gen').addEventListener('click',async()=>{if(creating)return;const mode=modeSel(),g=$('gen');const f=read();if(!formReady(f,mode,true))return;
  const tplKey=(ts.value||'custom').startsWith('u:')?'custom':(ts.value||'custom');
  const key=payloadKey(mode,f,tplKey);
  if(key===sentKey){msg(window.scT?scT('create.same'):'This exact record was already created. Change the form if you need another document.');return}
  creating=true;g.disabled=true;g.textContent=window.scT?scT('create.working'):'Working…';
- try{await ensure();const j=await api('/doc/create',{method:'POST',body:JSON.stringify({v:3,template:tplKey,tz:TZ,fields:f,creatorSig:me.url(),mode,otherSig:mode==='inperson'?other.url():undefined,attachments:photos.length?photos:undefined})});
-  if(j._s===402){msg(j.message||'Free limit reached.');location.hash='buy'}
-  else if(j._s===429){msg(window.scT?scT('limit.fast'):'Too many documents too fast.')}
-  else if(j._s===503){msg(window.scT?scT('create.uncertain'):"We can't confirm this document right now.")}
-  else if(j._s===401){localStorage.removeItem(AK);acct=null;if($('akey'))$('akey').value='';msg(window.scT?scT('session.rejected'):'This account key was not accepted. This browser is signed out.')}
-  else if(!j.ok){if(j.field&&$(j.field))ferr(j.field,j.error);else msg(j.error||'Something went wrong. Please try again.');if(j.placeholders)hilite()}
-  else{sentKey=key;if(window.scTrack)scTrack('doc_created',{method:mode});localStorage.removeItem(DK);photos=[];thumbs();$('draftNote').textContent='';toast('Created CO #'+j.coNo+'.');
+ try{await ensure();const sending=!!draftId&&mode==='remote';const j=await api(sending?'/doc/send':'/doc/create',{method:'POST',body:JSON.stringify(sending?{...draftBody(f),creatorSig:me.url()}:{v:3,template:tplKey,tz:TZ,fields:f,creatorSig:me.url(),mode,otherSig:mode==='inperson'?other.url():undefined,attachments:photos.length?photos:undefined})});
+  if(!j.ok)explainDraft(j);
+  else{sentKey=key;markDraft('','');if(window.scTrack)scTrack('doc_created',{method:mode});localStorage.removeItem(DK);photos=[];thumbs();$('draftNote').textContent='';toast('Created CO #'+j.coNo+'.');
    if(j.signUrl){const l=links();l[j.id]=j.signUrl;localStorage.setItem(LK,JSON.stringify(l));await refresh();showShare(j.signUrl,f.client,j.id)}else{$('share').hidden=true;await dl(j.id);await refresh()}}}
  catch(e){const m=e&&e.message||'';msg(/fetch|network|Failed/i.test(m)||!m?(window.scT?scT('net.draft'):'Network error. Your draft is still on this device.'):m)}
  creating=false;g.disabled=false;g.textContent=genLabel()});
@@ -298,6 +341,7 @@ $('redeem').addEventListener('click',async()=>{const gm=t=>{$('gmsg').textConten
   if(j.ok&&j.token){$('gcode').value='';if(await link(j.token))gm('Pro unlocked. Enjoy!')}else gm(j.error||'Code not accepted.')}catch(e){gm('Network error, please try again.')}});
 // ---- account key backup / restore ----
 $('copykey').addEventListener('click',()=>navigator.clipboard.writeText($('akey').value).then(()=>{$('copykey').textContent='Copied ✓'}));
+$('signout').addEventListener('click',()=>{if(!acct){$('kmsg').textContent=window.scT?scT('account.signedout'):'Signed out on this device. The key is no longer stored here.';return}if(!confirm(window.scT?scT('account.signoutConfirm'):'Sign out on this device? The key will be removed from this browser. SignedChange cannot restore it if you have not saved a copy.'))return;localStorage.removeItem(AK);acct=null;state=null;if($('akey'))$('akey').value='';if($('newkey'))$('newkey').value='';showListError('');hist([]);if($('count'))$('count').textContent=window.scT?scT('session.signedout'):'Signed out.';$('kmsg').textContent=window.scT?scT('account.signedout'):'Signed out on this device. The key is no longer stored here.';toast($('kmsg').textContent)});
 $('usekey').addEventListener('click',async()=>{const v=$('newkey').value.trim(),m=/^([\w-]{20,40})\.([\w-]{40,60})$/.exec(v);if(!m){$('kmsg').textContent='That key does not look right.';return}
  const old=acct;acct={id:m[1],key:m[2]};const j=await api('/account/me');if(j.ok){localStorage.setItem(AK,JSON.stringify(acct));$('kmsg').textContent='Account restored.';refresh()}else{acct=old;$('kmsg').textContent='Key not accepted.'}});
 // ---- startup ----

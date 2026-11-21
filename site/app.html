@@ -47,6 +47,7 @@
       <label for="docStatus" data-i18n="list.status">Status</label>
       <select id="docStatus">
         <option value="" data-i18n="list.all">All statuses</option>
+        <option value="draft" data-i18n="status.draft">Draft, not sent</option>
         <option value="pending" data-i18n="status.pending">Waiting for signature</option>
         <option value="signed" data-i18n="status.signed">Signed</option>
         <option value="declined" data-i18n="status.declined">Declined</option>
@@ -194,6 +195,7 @@
     </section>
     <section class="step" data-step="5" hidden>
       <h2 data-i18n="app.signShare">Sign and share</h2>
+      <div id="sendReview"></div>
       <fieldset>
         <legend>How they sign</legend>
         <label><input type="radio" name="mode" value="remote" checked> <span data-i18n="app.sendLink">Send a link</span></label>
@@ -215,6 +217,7 @@
     <p id="draftNote" class="small">Draft on this device.</p>
     <button type="button" class="btn ghost" id="clearDraft">Clear draft</button>
     <div class="stepbar">
+      <button type="button" class="btn secondary" id="saveDraft" data-i18n="draft.save">Save draft</button>
       <button type="button" class="btn secondary" id="back" data-i18n="btn.back">Back</button>
       <button type="button" class="btn primary" id="next" data-i18n="btn.next">Continue</button>
       <button type="button" class="btn primary" id="gen" data-i18n="btn.createLink" hidden>Create &amp; get signing link</button>
@@ -222,15 +225,18 @@
     <p id="msg" class="ferr" role="status" aria-live="polite"></p>
     <section id="share" hidden>
       <h2>Signing link</h2>
+      <p id="shareState" class="help"></p>
       <p>This link is not stored on the server. Keep it. Another device cannot recover it unless this browser saved a copy.</p>
       <label for="slink">Link</label>
       <input id="slink" readonly>
       <p>
         <button type="button" class="btn secondary" id="copy">Copy</button>
+        <button type="button" class="btn secondary" id="emailLink" data-i18n="invite.button">Email the link</button>
         <a class="btn secondary" id="wa" href="https://wa.me/">WhatsApp</a>
         <a class="btn secondary" id="em" href="mailto:">Email</a>
         <button type="button" class="btn secondary" id="nshare" hidden>Share</button>
       </p>
+      <p id="emailState" class="help" role="status"></p>
       <p id="live" class="live" role="status"></p>
     </section>
   </div>
@@ -270,6 +276,7 @@
       <input id="akey" readonly placeholder="Created with your first document">
       <button class="btn secondary" id="copykey" type="button">Copy key</button>
       <button class="btn ghost" id="revealkey" type="button">Reveal key</button>
+      <button class="btn ghost" id="signout" type="button" data-i18n="account.signout">Sign out on this device</button>
       <label for="newkey">Paste a key from another device</label>
       <input id="newkey" autocomplete="off" spellcheck="false">
       <button class="btn secondary" id="usekey" type="button">Use this key</button>
