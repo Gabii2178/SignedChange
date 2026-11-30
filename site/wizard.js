@@ -142,7 +142,7 @@
   function showView() {
     const h = location.hash;
     const docs = $('view-docs'), create = $('view-create'), account = $('view-account');
-    const mode = h === '#create' ? 'create' : (h === '#account' || h === '#buy' ? 'account' : 'docs');
+    const mode = h === '#create' ? 'create' : (h === '#account' || h === '#buy' || h.indexOf('#verify=') === 0 || h.indexOf('#reset=') === 0 ? 'account' : 'docs');
     docs.hidden = mode !== 'docs';
     create.hidden = mode !== 'create';
     account.hidden = mode !== 'account';

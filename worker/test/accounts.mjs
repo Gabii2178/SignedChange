@@ -11,23 +11,33 @@ const mf = new Miniflare({
   bindings: { SITE_ORIGIN: O, RECEIVER_EMAIL: 'termschange@gmail.com', PRICE: '49.00', SUB_PRICE: '9.00', CURRENCY: 'USD', PAYPAL_VERIFY_URL: 'http://127.0.0.1:1/', TOKEN_SECRET: 't', MAIL_TRANSPORT: 'fake' },
 });
 const J = async r => { try { return await r.json(); } catch { return {}; } };
-const req = (p, o = {}) => mf.dispatchFetch('http://w' + p, { method: o.method || 'GET', body: o.body, headers: { Origin: O, 'Content-Type': 'application/json', ...(o.headers || {}) } });
+let reqN = 0;
+const req = (p, o = {}) => mf.dispatchFetch('http://w' + p, { method: o.method || 'GET', body: o.body, headers: { Origin: O, 'Content-Type': 'application/json', 'CF-Connecting-IP': o.ip || ('203.0.113.' + (20 + Math.floor(reqN++ / 20))), ...(o.headers || {}) } });
 const S = token => ({ Authorization: 'Bearer ' + token });
 const fields = { biz: 'Ada', contact: 'ada@example.com', client: 'Bob', clientContact: 'bob@example.com', job: 'Kitchen', desc: 'Claimed valve wording', price: '10.00', currency: 'USD', date: '2026-11-21', title: 'Claim' };
 const kv = await mf.getKVNamespace('PAYMENTS');
-async function tokenFor(kind) {
+async function mailFor(kind, to) {
   const listed = await kv.list({ prefix: 'mailauth:' });
   let best = null;
   for (const key of listed.keys) {
     const row = JSON.parse(await kv.get(key.name));
-    if (row && row.kind === kind && (!best || row.at >= best.at)) best = row;
+    if (row && row.kind === kind && (!to || row.to === to) && (!best || row.at >= best.at)) best = row;
   }
-  return best ? best.token : '';
+  return best;
+}
+async function tokenFor(kind, to) {
+  const row = await mailFor(kind, to);
+  return row ? row.token : '';
+}
+async function sha256hex(s) {
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
 const reg = await J(await req('/account/register', { method: 'POST', body: JSON.stringify({ email: 'owner@example.com', password: 'correct horse battery' }) }));
 const token = await tokenFor('verify');
+const verifyMail = await mailFor('verify', 'owner@example.com');
 t('1 register does not return a token and does not claim delivery', reg.ok === true && reg.emailed === false && !JSON.stringify(reg).includes(token) && token.length > 20);
+t('1 the confirmation link opens the existing account page', !!verifyMail && verifyMail.text.includes(O + '/app.html#verify=' + encodeURIComponent(token)) && verifyMail.text.includes('works once'));
 const again = await J(await req('/account/register', { method: 'POST', body: JSON.stringify({ email: 'owner@example.com', password: 'another password here' }) }));
 t('1 a repeat registration looks the same', again.ok === true && again.emailed === false && again.delivery === reg.delivery);
 const early = await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'owner@example.com', password: 'correct horse battery' }) }));
@@ -70,16 +80,75 @@ const conflict = await req('/account/claim', { method: 'POST', headers: S(otherL
 t('7 a different verified email cannot take the claimed account (' + conflict.status + ')', conflict.status === 401 && other.ok === true);
 const forgot = await J(await req('/account/forgot', { method: 'POST', body: JSON.stringify({ email: 'owner@example.com' }) }));
 const resetToken = await tokenFor('reset');
-t('8 forgot does not echo the address or claim delivery', forgot.ok === true && forgot.emailed === false && !JSON.stringify(forgot).includes('owner@example.com') && resetToken.length > 20);
+const resetMail = await mailFor('reset', 'owner@example.com');
+const forgotMissing = await J(await req('/account/forgot', { method: 'POST', body: JSON.stringify({ email: 'nobody@example.com' }) }));
+t('8 forgot does not echo the address or claim delivery', forgot.ok === true && forgot.emailed === false && !JSON.stringify(forgot).includes('owner@example.com') && resetToken.length > 20 && resetMail && resetMail.text.includes(O + '/app.html#reset=' + encodeURIComponent(resetToken)));
+t('8 an unknown address gets the same response and no token', forgotMissing.ok === true && forgotMissing.delivery === forgot.delivery && forgotMissing.emailed === forgot.emailed && forgotMissing.message === forgot.message && !JSON.stringify(forgotMissing).includes('nobody@example.com') && !(await mailFor('reset', 'nobody@example.com')));
 const reset = await J(await req('/account/reset', { method: 'POST', body: JSON.stringify({ token: resetToken, password: 'a brand new password' }) }));
 const oldSession = await req('/account/me', { headers: S(logged.session) });
 const fresh = await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'owner@example.com', password: 'a brand new password' }) }));
 t('8 reset revokes the old session and allows the new password', reset.ok === true && oldSession.status === 401 && fresh.ok === true);
 const list = await J(await req('/account/sessions', { headers: S(fresh.session) }));
+const current = list.sessions.find(s => s.current);
+const sessKey = 'sess:' + current.id;
+const stored = JSON.parse(await kv.get(sessKey));
+stored.exp = Date.now() + 60 * 1000;
+await kv.put(sessKey, JSON.stringify(stored));
+const renewed = await req('/account/me', { headers: S(fresh.session) });
+const extended = JSON.parse(await kv.get(sessKey));
+t('9 a session near expiry is renewed', renewed.status === 200 && extended.exp > Date.now() + 8 * 86400 * 1000);
 const extra = list.sessions.find(s => !s.current) || list.sessions[0];
 const revoked = await req('/account/session/revoke', { method: 'POST', headers: S(fresh.session), body: JSON.stringify({ id: extra.id }) });
 const afterRevoke = await req('/account/me', { headers: S(fresh.session) });
 t('9 revoking the current session signs it out (' + revoked.status + ')', revoked.status === 200 && afterRevoke.status === 401);
+const againLogin = await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'owner@example.com', password: 'a brand new password' }) }));
+const bye = await req('/account/logout', { method: 'POST', headers: S(againLogin.session) });
+const afterBye = await req('/account/me', { headers: S(againLogin.session) });
+t('10 logout revokes that session', againLogin.ok === true && bye.status === 200 && afterBye.status === 401);
+
+const expReg = await J(await req('/account/register', { method: 'POST', body: JSON.stringify({ email: 'expire@example.com', password: 'correct horse battery' }) }));
+const expToken = await tokenFor('verify', 'expire@example.com');
+const expHash = await sha256hex('ver:' + expToken);
+const expRow = JSON.parse(await kv.get('ver:' + expHash));
+expRow.exp = Date.now() - 1000;
+await kv.put('ver:' + expHash, JSON.stringify(expRow));
+const expiredVerify = await req('/account/verify', { method: 'POST', body: JSON.stringify({ token: expToken }) });
+const expiredText = await expiredVerify.text();
+t('11 an expired confirmation link is rejected (' + expiredVerify.status + ')', expReg.ok === true && expiredVerify.status === 400 && !expiredText.includes(expToken));
+const replayVerify = await req('/account/verify', { method: 'POST', body: JSON.stringify({ token: expToken }) });
+t('11 a rejected confirmation link cannot be reused', replayVerify.status === 400);
+
+await req('/account/forgot', { method: 'POST', body: JSON.stringify({ email: 'owner@example.com' }) });
+const staleReset = await tokenFor('reset', 'owner@example.com');
+const resetHash = await sha256hex('rst:' + staleReset);
+const resetRow = JSON.parse(await kv.get('rst:' + resetHash));
+resetRow.exp = Date.now() - 1000;
+await kv.put('rst:' + resetHash, JSON.stringify(resetRow));
+const expiredReset = await req('/account/reset', { method: 'POST', body: JSON.stringify({ token: staleReset, password: 'yet another password' }) });
+t('12 an expired reset link is rejected (' + expiredReset.status + ')', expiredReset.status === 400);
+await req('/account/forgot', { method: 'POST', body: JSON.stringify({ email: 'owner@example.com' }) });
+const liveReset = await tokenFor('reset', 'owner@example.com');
+const resetOk = await J(await req('/account/reset', { method: 'POST', body: JSON.stringify({ token: liveReset, password: 'yet another password' }) }));
+const resetReplay = await req('/account/reset', { method: 'POST', body: JSON.stringify({ token: liveReset, password: 'a third password xx' }) });
+const oldPassword = await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'owner@example.com', password: 'a brand new password' }) }));
+const newPassword = await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'owner@example.com', password: 'yet another password' }) }));
+t('12 a reset link works once and the previous password stops', resetOk.ok === true && resetReplay.status === 400 && oldPassword.ok === false && newPassword.ok === true);
+
+const off = await mf.dispatchFetch('https://signedchange.com/account/register', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: O }, body: JSON.stringify({ email: 'offhost@example.com', password: 'correct horse battery' }) });
+const offBody = await off.json();
+t('13 fake mail does not run for a non-test host', offBody.ok === true && offBody.emailed === false && offBody.delivery === 'not-configured' && !(await mailFor('verify', 'offhost@example.com')) && !JSON.stringify(offBody).includes('offhost@example.com'));
+
+const preview = new Miniflare({
+  scriptPath: 'dist/worker.js', modules: true, kvNamespaces: ['PAYMENTS'],
+  durableObjects: { GIFT_LOCK: 'GiftLock' },
+  bindings: { SITE_ORIGIN: O, RECEIVER_EMAIL: 'termschange@gmail.com', PRICE: '49.00', SUB_PRICE: '9.00', CURRENCY: 'USD', PAYPAL_VERIFY_URL: 'http://127.0.0.1:1/', TOKEN_SECRET: 't', MAIL_TRANSPORT: 'fake', ENVIRONMENT: 'preview' },
+});
+const previewRes = await preview.dispatchFetch('http://w/account/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'preview@example.com', password: 'correct horse battery' }) });
+const previewBody = await previewRes.json();
+const previewKv = await preview.getKVNamespace('PAYMENTS');
+const previewMail = await previewKv.list({ prefix: 'mailauth:' });
+t('13 fake mail cannot activate in preview', previewBody.emailed === false && previewBody.delivery === 'not-configured' && previewMail.keys.length === 0 && !JSON.stringify(previewBody).includes('preview@example.com'));
+await preview.dispose();
 await mf.dispose();
 console.log(res.filter(Boolean).length + '/' + res.length);
 process.exit(res.every(Boolean) ? 0 : 1);

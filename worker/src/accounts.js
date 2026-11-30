@@ -41,28 +41,65 @@ async function audit(env, acct, action) {
   const at = new Date().toISOString();
   await env.PAYMENTS.put(`aud:${acct}:${at}`, JSON.stringify({ action, at }), { expirationTtl: 365 * 86400 });
 }
-async function deliver(env, { to, subject, text, token, kind, acct }) {
-  if (env && env.MAIL_TRANSPORT === 'fake') {
-    await env.PAYMENTS.put('mailauth:' + await sha256hex('mailauth:' + token), JSON.stringify({ to, subject, kind, acct, token, at: new Date().toISOString() }), { expirationTtl: 86400 });
+function testHost(req) {
+  try {
+    const host = new URL(req.url).hostname;
+    return host === 'w' || host === '127.0.0.1' || host === 'localhost';
+  } catch { return false; }
+}
+function deploymentName(env) {
+  return String((env && (env.ENVIRONMENT || env.SC_ENV)) || '').trim().toLowerCase();
+}
+export function fakeMailAllowed(env, req) {
+  if (!env || env.MAIL_TRANSPORT !== 'fake' || !req || !testHost(req)) return false;
+  const name = deploymentName(env);
+  return name !== 'preview' && name !== 'production' && name !== 'prod';
+}
+function mailMode(env, req) {
+  if (fakeMailAllowed(env, req)) return 'fake';
+  if (env && env.RESEND_API_KEY) return 'resend';
+  if (env && (env.BREVO_API_KEY || env.Brevo_api_key)) return 'brevo';
+  return 'none';
+}
+function appLink(env, kind, token) {
+  const origin = String((env && env.SITE_ORIGIN) || '').replace(/\/$/, '');
+  if (!origin) return '';
+  return origin + '/app.html#' + kind + '=' + encodeURIComponent(token);
+}
+function mailText(env, kind, token) {
+  const link = appLink(env, kind, token);
+  if (kind === 'verify') return 'Confirm your SignedChange email.\n\n' + (link ? 'Open this link:\n' + link + '\n\n' : '') + 'This link expires in 24 hours and works once.\n';
+  return 'Reset your SignedChange password.\n\n' + (link ? 'Open this link:\n' + link + '\n\n' : '') + 'This link expires in 1 hour and works once. Choosing a new password signs out other sessions.\n';
+}
+async function deliver(env, req, { to, subject, text, token, kind, acct }) {
+  if (fakeMailAllowed(env, req)) {
+    await env.PAYMENTS.put('mailauth:' + await sha256hex('mailauth:' + token), JSON.stringify({ to, subject, kind, acct, token, text, at: new Date().toISOString() }), { expirationTtl: 86400 });
     return { ok: true, transport: 'fake' };
   }
-  if (env && env.RESEND_API_KEY) {
-    const from = env.MAIL_FROM || 'support@signedchange.com';
-    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + env.RESEND_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ from, to: [to], subject, text }) });
-    return r.ok ? { ok: true, transport: 'resend' } : { ok: false, transport: 'resend' };
-  }
-  if (env && (env.BREVO_API_KEY || env.Brevo_api_key)) {
-    const from = env.MAIL_FROM || 'support@signedchange.com';
-    const r = await fetch(env.BREVO_API_URL || 'https://api.brevo.com/v3/smtp/email', { method: 'POST', headers: { 'api-key': env.BREVO_API_KEY || env.Brevo_api_key, 'Content-Type': 'application/json' }, body: JSON.stringify({ sender: { name: 'SignedChange', email: from }, to: [{ email: to }], subject, textContent: text }) });
-    return r.ok ? { ok: true, transport: 'brevo' } : { ok: false, transport: 'brevo' };
-  }
+  try {
+    if (env && env.RESEND_API_KEY) {
+      const from = env.MAIL_FROM || 'support@signedchange.com';
+      const r = await fetch('https://api.resend.com/emails', { method: 'POST', redirect: 'manual', headers: { Authorization: 'Bearer ' + env.RESEND_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ from, to: [to], subject, text }) });
+      if (r.status !== 200 && r.status !== 201) { try { await r.text(); } catch { /* discard provider body */ } return { ok: false, transport: 'resend' }; }
+      try { await r.text(); } catch { /* discard */ }
+      return { ok: true, transport: 'resend' };
+    }
+    if (env && (env.BREVO_API_KEY || env.Brevo_api_key)) {
+      const from = env.MAIL_FROM || 'support@signedchange.com';
+      const r = await fetch(env.BREVO_API_URL || 'https://api.brevo.com/v3/smtp/email', { method: 'POST', redirect: 'manual', headers: { 'api-key': env.BREVO_API_KEY || env.Brevo_api_key, 'Content-Type': 'application/json' }, body: JSON.stringify({ sender: { name: 'SignedChange', email: from }, to: [{ email: to }], subject, textContent: text }) });
+      if (r.status !== 201 && r.status !== 200) { try { await r.text(); } catch { /* discard provider body */ } return { ok: false, transport: 'brevo' }; }
+      try { await r.text(); } catch { /* discard */ }
+      return { ok: true, transport: 'brevo' };
+    }
+  } catch { return { ok: false, transport: env && env.RESEND_API_KEY ? 'resend' : 'brevo' }; }
   return { ok: false, transport: 'none' };
 }
-function deliveryBody(base, result) {
-  if (result.transport === 'fake') return { ...base, delivery: 'fake', emailed: false, message: 'A test mail service recorded the message. That is not proof the email arrived.' };
-  const configured = result.transport === 'resend' || result.transport === 'brevo';
-  return { ...base, delivery: configured && result.ok ? 'sent' : 'not-configured', emailed: configured && result.ok === true };
+function publicMail(mode, noneMessage, readyMessage) {
+  if (mode === 'fake') return { ok: true, delivery: 'fake', emailed: false, message: 'A test mail service recorded the message. That is not proof the email arrived.' };
+  if (mode === 'none') return { ok: true, delivery: 'not-configured', emailed: false, message: noneMessage };
+  return { ok: true, delivery: 'pending', emailed: false, message: readyMessage };
 }
+const CHECK_MAIL = 'If this address can receive mail, check your inbox for the next step.';
 async function issueToken(env, prefix, acct, ms) {
   const token = rand(32);
   const hash = await sha256hex(prefix + token);
@@ -71,21 +108,22 @@ async function issueToken(env, prefix, acct, ms) {
 }
 
 export async function register(req, env, h) {
-  let b; try { b = await req.json(); } catch { return json({ ok: true, delivery: 'not-configured', emailed: false, message: REGISTERED }, 200, h); }
+  let b; try { b = await req.json(); } catch { return json(publicMail(mailMode(env, req), REGISTERED, CHECK_MAIL), 200, h); }
   const email = normEmail(b.email);
   if (!emailOk(email) || !passwordShape(b.password)) return json({ ok: false, error: 'Use an email address and a password of at least 10 characters.' }, 400, h);
   const key = await emailKey(email);
   const existing = await env.PAYMENTS.get(key);
-  if (existing) return json(deliveryBody({ ok: true, message: REGISTERED }, { transport: env.MAIL_TRANSPORT === 'fake' ? 'fake' : 'none', ok: false }), 200, h);
+  const mode = mailMode(env, req);
+  if (existing) return json(publicMail(mode, REGISTERED, CHECK_MAIL), 200, h);
   const id = rand(18);
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const ph = await hashPassword(b.password, salt);
   await env.PAYMENTS.put('acct:' + id, JSON.stringify({ email, emailVerified: false, salt: b64(salt), ph, created: new Date().toISOString(), pro: null }));
   await env.PAYMENTS.put(key, id);
   const issued = await issueToken(env, 'ver:', id, VERIFY_MS);
-  const result = await deliver(env, { to: email, subject: 'Confirm your SignedChange email', text: 'Confirmation code: ' + issued.token + '\nThis code expires in 24 hours and works once.', token: issued.token, kind: 'verify', acct: id });
+  await deliver(env, req, { to: email, subject: 'Confirm your SignedChange email', text: mailText(env, 'verify', issued.token), token: issued.token, kind: 'verify', acct: id });
   await audit(env, id, 'register');
-  return json(deliveryBody({ ok: true, message: result.transport === 'none' ? REGISTERED : 'Check your email for a confirmation code.' }, result), 200, h);
+  return json(publicMail(mode, REGISTERED, CHECK_MAIL), 200, h);
 }
 
 export async function login(req, env, h) {
@@ -98,8 +136,8 @@ export async function login(req, env, h) {
   if (!acct || !(await passwordOk(b.password, acct))) return fail;
   if (!acct.emailVerified) {
     const issued = await issueToken(env, 'ver:', id, VERIFY_MS);
-    const result = await deliver(env, { to: email, subject: 'Confirm your SignedChange email', text: 'Confirmation code: ' + issued.token, token: issued.token, kind: 'verify', acct: id });
-    return json(deliveryBody({ ok: false, error: 'email-unverified', message: result.transport === 'none' ? REGISTERED : 'Confirm your email before logging in.' }, result), 403, h);
+    await deliver(env, req, { to: email, subject: 'Confirm your SignedChange email', text: mailText(env, 'verify', issued.token), token: issued.token, kind: 'verify', acct: id });
+    return json({ ...publicMail(mailMode(env, req), REGISTERED, CHECK_MAIL), ok: false, error: 'email-unverified' }, 403, h);
   }
   const session = await createSession(env, id, req);
   await audit(env, id, 'login');
@@ -152,17 +190,17 @@ export async function verify(req, env, h) {
 }
 
 export async function forgot(req, env, h) {
-  let b; try { b = await req.json(); } catch { return json({ ok: true, delivery: 'not-configured', emailed: false, message: FORGOT }, 200, h); }
+  let b; try { b = await req.json(); } catch { return json(publicMail(mailMode(env, req), FORGOT, CHECK_MAIL), 200, h); }
   const email = normEmail(b.email);
   const id = emailOk(email) ? await env.PAYMENTS.get(await emailKey(email)) : null;
   const acct = id && await env.PAYMENTS.get('acct:' + id, 'json');
+  const mode = mailMode(env, req);
   if (acct && acct.ph) {
     const issued = await issueToken(env, 'rst:', id, RESET_MS);
-    const result = await deliver(env, { to: email, subject: 'Reset your SignedChange password', text: 'Reset code: ' + issued.token + '\nThis code expires in 1 hour and works once.', token: issued.token, kind: 'reset', acct: id });
+    await deliver(env, req, { to: email, subject: 'Reset your SignedChange password', text: mailText(env, 'reset', issued.token), token: issued.token, kind: 'reset', acct: id });
     await audit(env, id, 'forgot');
-    return json(deliveryBody({ ok: true, message: result.transport === 'none' ? FORGOT : 'Check your email for a reset code.' }, result), 200, h);
   }
-  return json({ ok: true, delivery: 'not-configured', emailed: false, message: FORGOT }, 200, h);
+  return json(publicMail(mode, FORGOT, CHECK_MAIL), 200, h);
 }
 
 export async function reset(req, env, h) {

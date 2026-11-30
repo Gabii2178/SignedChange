@@ -14,6 +14,15 @@ PAYPAL_API = "https://api-m.paypal.com"
 # Do not commit live PayPal or Cloudflare secrets.
 # Set with: wrangler secret put PAYPAL_CLIENT_SECRET
 #            wrangler secret put TOKEN_SECRET
+# OAuth and mail use secrets too. Names only; do not put values in this file.
+# wrangler secret put GOOGLE_CLIENT_SECRET
+# wrangler secret put APPLE_PRIVATE_KEY
+# wrangler secret put MICROSOFT_CLIENT_SECRET
+# wrangler secret put RESEND_API_KEY
+# Optional vars, still not secrets: GOOGLE_CLIENT_ID, APPLE_CLIENT_ID,
+# APPLE_TEAM_ID, APPLE_KEY_ID, MICROSOFT_CLIENT_ID, MICROSOFT_TENANT,
+# OAUTH_ALLOWED_ORIGINS, MAIL_FROM.
+# Leave OAUTH_FIXTURE, OAUTH_FIXTURE_BASE, and MAIL_TRANSPORT unset here.
 
 # Created with: npx wrangler kv namespace create PAYMENTS
 [[kv_namespaces]]
