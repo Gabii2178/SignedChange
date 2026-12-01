@@ -1,0 +1,195 @@
+# SignedChange V2 — Delivery ledger
+
+Prepared 1 December 2026, 03:01 WAT (Africa/Lagos, UTC+1). Owner request t304u, Phase A documentation. Prepared by SC Scout. This ledger records the state established by the read-only Phase A audit. It is not an acceptance decision.
+
+**Source of truth:** `docs/V2_PHASE_A_ENVIRONMENT_AUDIT.md` (commit `7027982c1196131f8dd21089264f326abe31e507`, SHA-256 `96dad26c47da3a1c5cc8d1e9f05635c2723a0de30719bf0a6e407f48be33adc7`). Supporting evidence: `/workspace/signedchange-reports/phase-a/` (test logs, network audit, screenshots), `docs/v2-traceability-register.md`, `docs/v2-auth-completion-report.md`, and the 30 November 2026 full status report (used only where Phase A itself relied on it).
+
+**Nothing in this ledger is ACCEPTED.** Only the owner can mark a requirement ACCEPTED. No status below is ACCEPTED or DONE.
+
+**No commit, push or deploy was authorised for this documentation task.** These files are local working-tree additions only.
+
+**Current baseline**
+
+| Item | Verified value |
+|---|---|
+| Authorised branch | `Gabii2178-patch-1` |
+| Branch tip of this clone | `7027982c1196131f8dd21089264f326abe31e507` (docs-only commit; Phase A audit report; **not deployed**) |
+| Code served by the preview | `b1259558da0494ab717f5a220ff18bb31198de3f`, plus the box-only wrapper `preview-entry.js` |
+| Preview Worker | `signedchange-v2-preview` |
+| Active preview deployment | `bf7536b1-fdf1-4a4e-97f8-5b23d2394063` / version `e2bfb344-6e9e-4f17-949a-a7fc474b3f28` (number 14), 1 December 2026, 01:42:09 WAT |
+| Preview URL | `https://signedchange-v2-preview.signedchange.workers.dev` |
+| Production Worker / site | `signedchange-unlock` / `https://signedchange.com` — identification only; settings, secrets and data were not read |
+
+“Visibly verified” means the Phase A auditor saw the behaviour in the live preview browser on 1 December 2026. “Local TESTED” means the named suite was run that day on a fresh clone of `b1259558`. A local test is not a preview test. A successful deployment is not owner acceptance.
+
+Requirement IDs in the first tables come from the Phase A audit. Where `docs/v2-traceability-register.md` describes the same item without an ID, the crosswalk in section 3 records that mapping. Phase A is the independent check; the older register was self-reported by the implementing agent.
+
+---
+
+## 1. Status summary
+
+Primary status is the single bucket used for the counts. Qualifiers (live verification, configuration, integration) are in the table and must not be ignored. Compound rows are not counted twice.
+
+| Primary status | Count | IDs |
+|---|---|---|
+| DEPLOYED | 15 | A-1, A-2, A-3, A-4, A-5, A-6, O-1, O-4, D-1, D-2, D-3, D-4, D-5, I-1, T-1 |
+| BLOCKED (configuration; also deferred by the owner) | 2 | O-2, O-3 |
+| IMPLEMENTED, live behaviour NOT VERIFIED | 1 | E-1 |
+| IMPLEMENTED, NOT INTEGRATED | 3 | E-2, AD-1, BILL-1 |
+| IN PROGRESS | 2 | D-6, REG-1 |
+| NOT STARTED | 8 | D-7, PR-1, ISO-1, PAY-PREV-1, CMP-1, PDF-ARCH-1, BK-EXP-1, CI-1 |
+| DEFERRED | 1 | PAY-1 |
+| **Total requirements in this ledger** | **32** | |
+
+Of the 15 DEPLOYED rows, several still have important limitations (real email and Google login not verified; no preview document was created during the audit; identity has no provider; field comparison exists but a rendered side-by-side view does not). Those limitations are remaining work, not tacit acceptance.
+
+---
+
+## 2. Requirements
+
+### Authentication and accounts
+
+| ID | Requirement | Status | Evidence (Phase A, 1 Dec 2026) | Remaining work | Older register |
+|---|---|---|---|---|---|
+| A-1 | Email/password registration, PBKDF2-SHA-256 (100000 iterations) | DEPLOYED (local TESTED) | `worker/src/accounts.js` `register`. `node test/accounts.mjs` 26/26. Account form visible EN/FR on the preview. Registration was not submitted on the preview. | Do not treat the preview form as a live delivery test. Submitting it may now send a real provider email. | Email/password registration; Password hashing |
+| A-2 | Email verification token and `app.html#verify=` link | DEPLOYED (local TESTED); real delivery NOT VERIFIED | Token stored as a hash; HTTP does not return the token; expiry and replay rejected (`accounts.mjs` 26/26). Link behaviour locally tested. Not exercised in the preview browser. | Prove live delivery after the owner confirms the sending domain is verified and approves a real test email. Sending-domain status is unknown. | Email verification token; Email verification link |
+| A-3 | Login and generic auth errors | DEPLOYED (local TESTED) | `accounts.js` `login`. Unknown and wrong passwords share one error. Form visible on the preview. | Unverified accounts cannot log in until mail works. Live login on the preview was not performed. | Login; Generic auth errors |
+| A-4 | Forgot password and reset; reset revokes sessions | DEPLOYED (local TESTED); real delivery NOT VERIFIED | `accounts.js` `forgot`/`reset`. Reset is single-use, expires, and revokes sessions. Unknown address gets the same public response. Link visible on the preview. | Same live-delivery proof as A-2. | Forgot password and reset link |
+| A-5 | Sessions, expiry, renewal, logout, revocation, device list | DEPLOYED (local TESTED) | Session token `v2s.*`. Renewal inside seven days of expiry. Logout and revoke set `revoked`. `GET /account/sessions` does not include the session secret. Heading “Sessions on this account” visible on the preview. | Exercise a live session on the preview once login can complete. | Sessions, expiry, renewal, logout, revocation; Device list |
+| A-6 | Claim an existing bearer key | DEPLOYED (local TESTED) | Claim keeps the old account id and documents. A second verified email cannot take them. The old key stops only after a successful claim. `accounts.mjs`, `access.mjs` 14/14. “Claim an existing key” visible on the preview. | — | Claim existing bearer account |
+
+### Sign-in providers
+
+| ID | Requirement | Status | Evidence (Phase A, 1 Dec 2026) | Remaining work | Older register |
+|---|---|---|---|---|---|
+| O-1 | Google OAuth (authorization code, PKCE, JWKS, issuer/audience/expiry/nonce, single-use state) | DEPLOYED; configuration present; live login NOT VERIFIED | `worker/src/oauth.js`, `oauth-claims.mjs`. `node test/oauth.mjs` 48/48 (local token server only). Live `GET /account/oauth/providers` returns `google: ready`. Google button enabled on the preview. `/start` was not called (it writes state to KV). | One real Google login on the preview, after owner approval. Redirect URI registration at the provider was not verifiable from the audit. Credentials pasted in chat should be rotated after testing (see GAP-A5-3). | Google authorization-code sign-in; Provider linking (tested locally) |
+| O-2 | Apple OAuth | DEPLOYED; BLOCKED (configuration). Credentials are deferred by the owner. | Code and local tests exist (`oauth.mjs` used a generated key, not an Apple key). Preview button shows “configuration pending”. | Do not present Apple as a working option to customers. Do not configure Apple until the owner has membership and authorises it. | Apple authorization-code sign-in; Apple client-secret JWT |
+| O-3 | Microsoft OAuth | DEPLOYED; BLOCKED (configuration). Credentials are deferred by the owner. | Code and local tenant-issuer tests exist. Preview button shows “configuration pending”. | Do not present Microsoft as a working option to customers. Configure only when the owner authorises it. | Microsoft authorization-code sign-in; Microsoft tenant issuer |
+| O-4 | Fixture OAuth and fake-mail isolation | DEPLOYED, TESTED | Fixture mode requires test-only flags and a test host; `ENVIRONMENT=preview` and `production` do not activate it. Fake mail is ignored for preview/production and for a non-test host. Preview bindings: `ENVIRONMENT=preview`; fixture and fake-mail transport bindings are not set. | Keep this isolation when preview configuration changes. | OAuth fixture isolation |
+
+### Agreements and documents
+
+| ID | Requirement | Status | Evidence (Phase A, 1 Dec 2026) | Remaining work | Older register |
+|---|---|---|---|---|---|
+| D-1 | Create, draft, send, sign, decline, cancel | DEPLOYED (local TESTED) | `worker/src/docs.js`. lifecycle 23/23, lifecycle-draft 31/31, sign-race 20/20, reliability 33/33, three-fixes 16/16, confirming 6/6. Wizard/catalogue visible EN/FR on the preview. | No document was created on the preview during Phase A (read-only). Preview write tests need owner approval. An older lifecycle flake (22/23 in an earlier addendum) was not proven gone forever; today’s run passed. | Invited signing without an account (related, also D-2) |
+| D-2 | Access control and 14-day signing links | DEPLOYED (local TESTED) | `access.mjs` 14/14. Cross-account access returns 404 and does not move the document. Invited signing works without an account in local tests. | Not re-exercised with a live preview document in Phase A. | Cross-account document access; Invited signing without an account |
+| D-3 | Field comparison | DEPLOYED (local TESTED) | `worker/src/compare.js`. `phase4.mjs` 14/14. | A rendered side-by-side compare is a separate requirement (CMP-1) and is NOT STARTED. | — |
+| D-4 | Content-addressed photos | DEPLOYED (local TESTED) | `phase5.mjs` 12/12. | — | — |
+| D-5 | Public verify page | DEPLOYED | `site/verify.html`, `verify.js`, `docs.js verifyDoc`. `m5-audit.mjs` 13/13. Verify page loads on the preview; API calls were same-origin only. | — | — |
+| D-6 | Duplicate a signed document | IN PROGRESS; regression suspected | `site/app.js` history/duplicate. `node site/test/m4-browser.mjs` failed twice on 1 Dec 2026: run 1 **153/154**, run 2 **152/154**. Both failed “copying a signed document opens a new form and leaves the finished record signed” (`toast: no-signed`). Prior records showed 154/154. Root cause was not investigated (read-only audit). Run 2 also failed “no non-payment external host” because of a box Chrome extension (`chrome-extension://acfp…`), which is an environment artifact, not a product defect. | Investigate and fix, or explain, the signed-card-not-found failure. Also fix the hardcoded `/opt/cursor/artifacts` path that first crashed the browser suites. | — |
+| D-7 | Owner PDF 503 on the preview — root cause and fix | NOT STARTED (root cause) | Earlier preview checks (t277u, summarised in the 30 Nov status report and restated by Phase A): the first owner-PDF request on a newly sent document returned 503; a later document returned a real PDF twice; the other account stayed 404. The failure did not hand another person’s file. Phase A did not reproduce it (a reproduction needs a preview write, which was not approved). Hypothesis only, not proven: a KV visibility lag right after send (`visibility` → 503 via `docs.js pdfResponse` → `lifeHttp` / gate codes `visibility`/`kv`/`coord`). | Reproduce on the preview with a test account after owner approval, then root-cause and fix. Do not treat the hypothesis as a finding. | PDF 503 on the preview |
+
+### Interface, trust, mail, operations, pricing
+
+| ID | Requirement | Status | Evidence (Phase A, 1 Dec 2026) | Remaining work | Older register |
+|---|---|---|---|---|---|
+| I-1 | English and French interface | DEPLOYED, TESTED | `site/i18n/*`. `i18n-coverage.mjs`: en 435 / fr 435 / 0 missing. `fr-coverage.mjs`: 38 pages, 0 uncovered. `fr-render.mjs`: PASS. French screenshots for all 8 preview pages (desktop and mobile). | — | — |
+| T-1 | Display exchange rates and optional identity check | DEPLOYED (local TESTED); identity provider absent | `fx.js`, `identity.js`. trust 55/55, trust-browser 12/12. Preview `/fx/rates` and `/fx/suggest` returned 200. Identity mock binding is off; no provider is connected. Trust-browser: starting the check stays pending and the page cannot mark it verified. “Start optional check” is still visible. | Hide or disable the identity control until a provider exists, or connect a provider when authorised. | — |
+| E-1 | Real email delivery for verification and reset | IMPLEMENTED; mail provider key present; NOT VERIFIED | Resend (then Brevo) adapters exist in `accounts.js`. The from-address binding is unset, so the code falls back to `support@signedchange.com`. Sending-domain status is unknown. No real email was sent in Phase A. | Confirm the sending domain is Verified. Then, with owner approval, send one real verification email on the preview. Until then, do not claim delivery works. See also GAP-A5-4. | Real email delivery |
+| E-2 | Invitation email (“Email the link”) | IMPLEMENTED, NOT INTEGRATED | `worker/src/mail.js` `deliverInvitation` supports only the fake test transport. The UI button is visible in `app.html` and calls `/doc/invite`, which returns `not-configured` even though a live mail key is now configured for account mail. | Wire invitation mail to the existing live adapter, or hide “Email the link” until it is wired. | (Leftover: live verification and reset mail; invitations implied) |
+| AD-1 | Administrator / operations dashboard | IMPLEMENTED (isolated), NOT INTEGRATED | `worker/src/ops/*` and `worker/ops-ui/*` exist but are not imported by `worker/src/index.js`. Preview `/ops/` returns 404. Billing-ops tests were not run (payment boundary). | Integration plan, then preview-only routing with access control. Do not expose it until authorised roles are enforced on both frontend and backend. | Administrator dashboard |
+| PR-1 | Pricing presentation: $5 with $9 crossed out, $49/year with $60 crossed out, no Lifetime | NOT STARTED on live pages | Design only: `docs/design-system/16-proposed-pricing.md`, `docs/design-system/preview/pricing-*.html`. Live `pricing.html` still shows **$9/month and $49 one-time Lifetime**, with the note that checkout still charges those amounts. Seen on the preview in EN/FR, desktop and mobile. | Display-only change needs owner approval because it sits next to checkout. Do not change payment provider logic. | Proposed pricing on the live page |
+| PAY-1 | Payment checkout | DEFERRED | PayPal, pricing, checkout and Gemini code were not changed in V2 work, by standing instruction. Payment suites were intentionally not run. Buy buttons still render on the preview; PayPal frames are blocked only by the box-only wrapper CSP. | Production checkout stays unchanged until a separate, explicit owner decision. Preview safety is a different requirement (PAY-PREV-1). | Payment checkout |
+| REG-1 | Requirements traceability register | IN PROGRESS | `docs/v2-traceability-register.md` exists and is self-reported. This ledger and the Phase A audit are the independent check. There is no CI to enforce the tests. | Keep this ledger, the gap register and deployment history aligned with evidence. Add CI (CI-1). Never mark ACCEPTED except by the owner. | Traceability register (Phase A ID R-1; renamed here to avoid collision with risk R1) |
+
+The Phase A table used ID `R-1` for the traceability register. This ledger uses `REG-1` for that requirement so it is not confused with unresolved risk **R1** (production PayPal on the preview). They are different items.
+
+### Isolation, completeness leftovers, and engineering practice
+
+These IDs are not in the Phase A section 3 table. They are required work called out in Phase A sections 4, 7 and 8, or carried from the leftover register and the earlier completeness audit as restated by Phase A. They are included so the ledger does not silently drop them.
+
+| ID | Requirement | Status | Evidence (Phase A, 1 Dec 2026) | Remaining work |
+|---|---|---|---|---|
+| ISO-1 | Repository-owned preview isolation | NOT STARTED in the repository. Live preview API, storage and data are isolated by box-only files. | Phase A verified isolated preview KV `PAYMENTS` `a96987e4a2a74374bcd656275c16514b` and DO `GIFT_LOCK` `b326cdc93f244d0684761dcc2e05c909`, distinct from production identifiers. All 32 preview page loads sent SignedChange API calls only to the preview origin (zero requests to signedchange.com, signedchange-app.surge.sh or signedchange-unlock). The rewrite of API constants to `location.origin`, analytics stub, noindex, and `preview-entry.js` (including `frame-src 'none'` / `form-action 'self'`) live **outside Git**. The repository `site/*.js` still defaults to `https://signedchange-unlock.signedchange.workers.dev`. | Commit an environment-driven API origin (same-origin by default), a preview entry or wrangler `[env.preview]`, and a test that fails if built preview assets reference signedchange-unlock, surge.sh, or a live PayPal ID. A deploy built straight from the repo would point preview pages at the production API. |
+| PAY-PREV-1 | Preview must not load production PayPal or allow a purchase to be started | NOT STARTED in repository-owned code. Live preview currently depends on the box-only wrapper header. | On all 12 `app.html` combinations (including #account and #create), the page loaded the live PayPal JS SDK twice, using the production client ID hardcoded in `site/app.js`, loaded paypalobjects.com logos, and posted to PayPal’s logger. The live subscription plan ID remains in deployed `app.js`. Monthly plans are created **in the browser** with that live plan ID (`actions.subscription.create`). Frames are blocked by `frame-src 'none'`; the hosted form is blocked by `form-action 'self'`. The Buy section is still visible. Payment routes return `404 "Payments are disabled in this preview."` | Neutralise payment UI in preview mode in committed code: do not load the production PayPal SDK, client ID, plan ID or checkout, and hide or disable Buy. Enforce with automated tests. Preserve production payment behaviour exactly. Owner approval is required before this change is pushed or deployed. |
+| CMP-1 | Rendered side-by-side comparison | NOT STARTED | Phase A section 3 (limitation on D-3) and section 4 item 9, from the earlier completeness audit. Only a field change list exists. | Build and verify a rendered side-by-side compare on the preview. |
+| PDF-ARCH-1 | Immutable stored PDF archive | NOT STARTED | Phase A section 4 item 9, from the earlier completeness audit. The 30 Nov status report states the PDF is rendered at download time. Not independently re-opened in Phase A beyond that restatement. | Decide whether an archived immutable PDF is still required; if it is, implement and verify it. |
+| BK-EXP-1 | Bearer-key expiry and revocation | NOT STARTED | Phase A section 4 item 9, from the earlier completeness audit. The 30 Nov status report: sign-out on a key account only clears this browser; a copied key still works. Email-account sessions can be revoked (A-5). Not independently re-opened in Phase A beyond that restatement. | Add expiry/revocation for bearer keys if the requirement still stands. |
+| BILL-1 | Billing package on the running worker | IMPLEMENTED (isolated), NOT INTEGRATED | `worker/src/billing/*` is not imported by the running worker. Payment implementation was not inspected, under the standing payment boundary. | Leave disconnected until a separate, explicit payment or billing authorisation. Not a Phase B authentication task. |
+| CI-1 | `npm test` and CI for non-payment suites | NOT STARTED | `package.json` says “no test specified”. There is no CI workflow. Phase A risk R8. | Add `npm test` and a CI workflow that runs the non-payment suites, including a failure if preview isolation or production PayPal wiring regresses. |
+
+---
+
+## 3. Crosswalk to `docs/v2-traceability-register.md`
+
+The older register has no requirement IDs. Phase A independently checked the same items against the live preview at `b1259558`. Where the older register said only IMPLEMENTED / TESTED, Phase A found the code **deployed** on preview version 14, except where noted below. This is not a silent upgrade: it is the later independent audit.
+
+| Older register wording | Ledger ID | Agreement with Phase A |
+|---|---|---|
+| Email/password registration; Password hashing | A-1 | Agrees, and Phase A adds DEPLOYED |
+| Email verification token; Email verification link | A-2 | Agrees that live delivery is not verified |
+| Login; Generic auth errors | A-3 | Agrees |
+| Forgot password and reset link | A-4 | Agrees that live delivery is not verified |
+| Real email delivery | E-1 | Older register: BLOCKED — CONFIGURATION REQUIRED. Phase A: a live mail key is now present, but delivery and domain verification remain NOT VERIFIED. Do not treat this as unblocked. |
+| Sessions, expiry, renewal, logout, revocation; Device list | A-5 | Agrees, and Phase A adds DEPLOYED |
+| Claim existing bearer account | A-6 | Agrees |
+| Invited signing without an account; Cross-account document access | D-2 (and D-1) | Agrees locally; not re-run as a preview write in Phase A |
+| Google / Apple / Microsoft authorization-code sign-in | O-1, O-2, O-3 | Agrees that live provider login is not verified. Phase A additionally saw Google marked ready on the preview and Apple/Microsoft still configuration-pending. |
+| OAuth fixture isolation | O-4 | Agrees |
+| Provider linking; Apple client-secret JWT; Microsoft tenant issuer | O-1 / O-2 / O-3 | Local tests only, as the register said |
+| Administrator dashboard | AD-1 | Agrees: not imported / not integrated |
+| Proposed pricing on the live page | PR-1 | Agrees: NOT STARTED on live pages |
+| PDF 503 on the preview | D-7 | Agrees: root cause NOT STARTED |
+| Payment checkout | PAY-1 | Agrees: DEFERRED |
+
+---
+
+## 4. Test evidence recorded by Phase A
+
+Run on 1 December 2026 on a fresh clone of `b1259558` at `/workspace/phaseA-b125955`, after `cd worker && npm ci && npx esbuild src/index.js --bundle --format=esm --outfile=dist/worker.js`. Logs: `/workspace/signedchange-reports/phase-a/test-logs/`. Payment and production-contact suites were skipped on purpose.
+
+| Command | Result |
+|---|---|
+| `node test/access.mjs` | 14/14 pass |
+| `node test/accounts.mjs` | 26/26 pass |
+| `node test/oauth.mjs` | 48/48 pass |
+| `node test/phase4.mjs` | 14/14 pass |
+| `node test/phase5.mjs` | 12/12 pass |
+| `node test/lifecycle.mjs` | 23/23 pass |
+| `node test/lifecycle-draft.mjs` | 31/31 pass |
+| `node test/reliability.mjs` | 33/33 pass |
+| `node test/sign-race.mjs` | 20/20 pass |
+| `node test/three-fixes.mjs` | 16/16 pass |
+| `node test/confirming.mjs` | 6/6 pass |
+| `node test/m5-audit.mjs` | 13/13 pass |
+| `node test/trust.mjs` | 55/55 pass |
+| `node site/test/i18n-coverage.mjs` | PASS (en 435, fr 435, 0 missing) |
+| `node site/test/fr-coverage.mjs` | PASS (38 pages, 0 uncovered) |
+| `node site/test/fr-render.mjs` | PASS |
+| `node site/test/trust-browser.mjs` | 12/12 pass |
+| `node site/test/rc-hardening.mjs` | 17/17 pass |
+| `node site/test/v2-acceptance.mjs` | 31/31 pass |
+| `node site/test/m4-browser.mjs` | **FAIL** 153/154 (run 1) and 152/154 (run 2). Shared product failure: “copying a signed document…”. |
+
+Passing worker suites in the table above total **311/311**. This ledger does not claim any other worker total. Site suites are reported independently and are not folded into that number.
+
+**Skipped on purpose:** `live.mjs` (contacts the production Worker URL). `run.mjs`, `v2.mjs`, `v3.mjs`, `email.mjs`, `life.mjs`, `gift.mjs`, `smartsub.mjs` and `billing-*.mjs` (payment and billing, standing boundary).
+
+The four browser suites first crashed because of a hardcoded artifact path, `/opt/cursor/artifacts` (EACCES). That directory was created on the box (not in the repository) and the suites were re-run.
+
+Browser network audit: 8 pages × desktop (1440×900) and mobile (390×844) × EN and FR = 32 page loads. Raw data: `/workspace/signedchange-reports/phase-a/browser-network-audit.json`. Screenshots: `shot-{home,pricing,app,account,wizard,verify,sign,features}-{desktop,mobile}-{en,fr}.png` (32 files).
+
+---
+
+## 5. Mandatory A5 records (also in the gap register)
+
+These six items are recorded explicitly, as required. None of them is marked verified beyond what Phase A actually showed.
+
+1. **PayPal preview exposure (GAP-A5-1, risk R1, PAY-PREV-1):** production PayPal SDK, client ID and live plan load on the preview. The only safeguard is the box-only wrapper header. High severity.
+2. **Missing repository-owned preview isolation (GAP-A5-2, risk R2, ISO-1):** isolation files are not in Git. A repo-only build would point at the production API. High severity.
+3. **Credential rotation recommendation (GAP-A5-3, risk R4):** a Google client secret and a mail-provider key were pasted in chat (t294u). Rotation after testing is recommended. No secret values are recorded here. Medium severity. Owner decision.
+4. **Email-delivery uncertainty (GAP-A5-4, risk R3, E-1, E-2):** a live mail key is configured, domain status is unknown, the from-address binding is unset, no real email has been sent, and invitation mail is not wired. Medium severity.
+5. **Duplicate-document browser failure (GAP-A5-5, risk R6, D-6):** `m4-browser` failed the signed-document copy check twice (153/154 and 152/154). Root cause not investigated.
+6. **PDF 503 uncertainty (GAP-A5-6, risk R7, D-7):** earlier preview 503 is on the record; root cause is not proven; not reproduced in Phase A.
+
+---
+
+## 6. What this ledger does not claim
+
+- It does not mark any requirement ACCEPTED or DONE.
+- It does not claim production readiness from preview-only evidence.
+- It does not claim that real email was delivered, that Google login was completed, or that the sending domain is verified.
+- It does not claim that the PDF 503 cause is known.
+- It does not claim that versions 1–9 of the preview Worker, or any production settings, were reviewed in Phase A.
+- It does not include the Phase A audit report itself as a requirement to rewrite. That report is preserved unchanged (`docs/V2_PHASE_A_ENVIRONMENT_AUDIT.md`).
+

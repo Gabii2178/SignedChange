@@ -1,0 +1,324 @@
+# SignedChange V2 — Gap register
+
+Prepared 1 December 2026, 03:01 WAT (Africa/Lagos, UTC+1). Owner request t304u, Phase A documentation. Prepared by SC Scout.
+
+**Source of truth:** `docs/V2_PHASE_A_ENVIRONMENT_AUDIT.md`. This register records unresolved issues from that audit. It does not rewrite the audit, and it does not upgrade any unverified item to verified. No gap is ACCEPTED or closed in this pass.
+
+Related documents: `docs/V2_DELIVERY_LEDGER.md`, `docs/V2_DEPLOYMENT_HISTORY.md`. Evidence paths are on the box under `/workspace/signedchange-reports/phase-a/` unless noted.
+
+**Owner field:** resolution is assigned to the owner or to the phase bot that should propose the fix. Assignment is not authorisation to push, deploy, send mail, or change production.
+
+Severity labels **high / medium / low** on GAP-A5-1, GAP-A5-2, GAP-A5-3, GAP-A5-4 and GAP-R5 are taken from Phase A section 7. Where Phase A did not assign a severity, this register gives a working severity and marks it as assigned here, not in the audit.
+
+---
+
+## 1. Mandatory A5 records
+
+These six issues must remain visible until they are actually resolved and the owner reviews the evidence.
+
+### GAP-A5-1 — PayPal preview exposure
+
+| Field | Record |
+|---|---|
+| Severity | High (Phase A risk R1) |
+| Related IDs | R1, PAY-PREV-1, PAY-1 |
+| Status | Open. Not fixed in repository-owned code. |
+| Summary | The live preview frontend still loads production PayPal. A visitor could start a real $9/month subscription that the preview could never unlock, if the box-only safeguard is lost. |
+| Evidence | Phase A section 2 and section 4 item 11, 1 December 2026. Headless Chrome, 32 page loads. On all 12 `app.html` combinations (desktop/mobile, EN/FR, including #account and #create) the page loaded the live PayPal JS SDK twice, using the production client ID hardcoded in `site/app.js`, loaded paypalobjects.com logos, and sent POSTs to PayPal’s logger. Deployed `app.js` still contains the live subscription plan ID and `SITE='https://signedchange-app.surge.sh'` as the return URL of the legacy hosted form. Monthly subscription creation happens **in the browser** (`actions.subscription.create`). PayPal button iframes were blocked by the preview wrapper header `frame-src 'none'`. The hosted form is blocked by `form-action 'self'`. The “Buy” section is still visible. Payment routes `/ipn`, `/paypal-webhook`, `/account/paypal-order` and `/account/paypal-sub` return `404 "Payments are disabled in this preview."` Raw capture: `browser-network-audit.json`. |
+| What is not verified | Whether any visitor has already interacted with the Buy section. The production client ID and plan ID values are not repeated in this register. |
+| Owner | SC Scout (Phase A preview safety containment), then owner review before any push or preview deploy |
+| Recommended resolution | In committed preview mode, do not load the production PayPal SDK, client ID, plan ID or checkout, and prevent all purchase actions from being started. Add tests that fail if those production payment resources reappear in a preview build. Preserve production payment behaviour exactly. Do not treat the current wrapper header as sufficient. |
+
+### GAP-A5-2 — Missing repository-owned preview isolation
+
+| Field | Record |
+|---|---|
+| Severity | High (Phase A risk R2) |
+| Related IDs | R2, ISO-1 |
+| Status | Open. Live preview API and storage are isolated; the isolation mechanism is not in the repository. |
+| Summary | Preview isolation depends on box-only files. The repository still points at the production Worker by default. A deploy built straight from the repo would aim preview pages at the production API. |
+| Evidence | Phase A sections 2, 4 item 10, and 7 (R2). `preview-entry.js`, `build-public.mjs` (API rewrite, analytics stub, noindex) and the deploy script are not in Git. Repository `site/*.js` defaults to `https://signedchange-unlock.signedchange.workers.dev`. Live isolation that *does* exist today: preview KV `PAYMENTS` `a96987e4a2a74374bcd656275c16514b` vs production `5c355c98162342beba5b66c3f7c6b438`; preview DO `GIFT_LOCK` `b326cdc93f244d0684761dcc2e05c909` vs production `4b85e9b1b0f84b54bc39cfad5f1e5e51`; no Worker routes on the preview hostname other than `signedchange-v2-preview.signedchange.workers.dev`; every SignedChange API call in the 32-load network audit went to the preview origin. |
+| What is not verified | The audit could not prove that the superseded 1 December 01:37 “config only” re-upload of `ede2b68` was byte-identical to the 21 November bundle (different script etag). That does not change the current isolation gap. |
+| Owner | SC Scout |
+| Recommended resolution | Move isolation into the repository: environment-driven API origin (same-origin by default), a committed preview entry or wrangler `[env.preview]`, and a test that fails if built preview assets reference signedchange-unlock, surge.sh, or a live PayPal ID. |
+
+### GAP-A5-3 — Credential rotation recommendation
+
+| Field | Record |
+|---|---|
+| Severity | Medium (Phase A risk R4) |
+| Related IDs | R4, O-1, E-1 |
+| Status | Open. Owner decision. No rotation has been performed in this task. |
+| Summary | The Google client secret and the Resend key were pasted in chat (t294u) and remain in the chat history and in a search index on the box. They should be rotated after testing. |
+| Evidence | Phase A section 7 (R4). Phase A also recorded that no copy of those values exists in `/workspace` files (grep checked). This register does not include, quote or reconstruct the secret values. |
+| What is not verified | Whether any third party obtained the pasted values. Whether Google or Resend shows later use of those keys. |
+| Owner | Owner (Nchung Gabriel) |
+| Recommended resolution | After preview testing that still needs the current keys, rotate the Google client secret and the Resend key on the preview only, with a separate explicit authorisation. Do not paste new secrets into chat. Do not overwrite the existing token-signing secret. Do not put values in the repository, in reports, or in shell history. |
+
+### GAP-A5-4 — Email-delivery uncertainty
+
+| Field | Record |
+|---|---|
+| Severity | Medium (Phase A risk R3) |
+| Related IDs | R3, E-1, E-2, A-2, A-4 |
+| Status | Open. Configuration is present; delivery is NOT VERIFIED. Invitation mail is not integrated. |
+| Summary | The preview now has a live Resend key, so registration and forgot-password on the public preview URL would call Resend. It is unknown whether the sending domain is verified. No email has been sent yet in Phase A. Invitation mail still cannot use Resend. |
+| Evidence | Phase A sections 2, 3 (E-1, E-2), 4 items 1 and 7, and 7 (R3). The Resend key binding is set on the preview. The from-address binding is not set; the code falls back to `support@signedchange.com`. The fake-mail transport binding is not set, so fake mail cannot run on the preview (`accounts.mjs` covers that isolation). Invitation path: `mail.js` `deliverInvitation` supports only the fake test transport; the “Email the link” button is visible and `/doc/invite` returns `not-configured`. |
+| What is not verified | Resend domain / sender verification status. Whether a message would be accepted or bounce. Live Google login is separately unverified. |
+| Owner | SC Messenger, with Owner (Nchung Gabriel) for domain confirmation and for any real test email |
+| Recommended resolution | Confirm in the Resend dashboard that the sending domain is Verified (owner). Hide or keep blocked any preview action that would surprise a real inbox until that is known. Wire invitation mail to the existing Resend adapter, or hide “Email the link” until it is wired. Then, only with explicit owner approval, send one verification email to a test account. Do not use fake mail as evidence of real delivery. |
+
+### GAP-A5-5 — Duplicate-document browser failure
+
+| Field | Record |
+|---|---|
+| Severity | Medium (assigned in this register; Phase A risk R6 had no severity label) |
+| Related IDs | R6, D-6 |
+| Status | Open. Reproduced twice. Root cause not investigated. |
+| Summary | The automated check “copying a signed document opens a new form and leaves the finished record signed” failed on both Phase A runs. Earlier records showed a full pass, so this may be a regression or a flake that reproduced twice. |
+| Evidence | Phase A section 3 (D-6), section 5 and section 7 (R6). Command: `node site/test/m4-browser.mjs`. Run 1: **153/154**. Run 2: **152/154**. Both logs, `/workspace/signedchange-reports/phase-a/test-logs/site-m4-browser.log` and `site-m4-browser-run2.log`, record: `FAIL copying a signed document opens a new form and leaves the finished record signed ({"toast":"no-signed","hash":"#docs","status":"","desc":"","edit":true})`. The signed card was not found in history. The second run’s extra failure, “no non-payment external host”, was a box Chrome extension (`chrome-extension://acfp…`) and is an environment artifact, not a product defect. The suites first crashed on a hardcoded path `/opt/cursor/artifacts` (EACCES) until that directory was created on the box. |
+| What is not verified | Root cause. Whether the failure appears on the live preview (Phase A was read-only and did not create a document there). |
+| Owner | SC Agreements |
+| Recommended resolution | Investigate the history/duplicate path in `site/app.js`, add or repair a regression test, and fix the hardcoded `/opt/cursor/artifacts` path so the suite does not depend on a box-only directory. |
+
+### GAP-A5-6 — PDF 503 uncertainty
+
+| Field | Record |
+|---|---|
+| Severity | Medium (assigned in this register; Phase A risk R7 had no severity label) |
+| Related IDs | R7, D-7 |
+| Status | Open. Root cause NOT STARTED. Not reproduced in Phase A. |
+| Summary | An owner-PDF request on the preview has previously returned 503. The cause is not known. A hypothesis exists and is not proven. |
+| Evidence | Phase A section 3 (D-7), section 4 item 6, and section 7 (R7), drawing on the 30 November 2026 full status report of the t277u preview checks: the first owner-PDF request on a newly sent document returned 503; a later document returned a real PDF (body starting `%PDF-`) twice; the other account stayed 404. The failure did not hand another person’s file. It was not reproduced on the next document. Code path noted as hypothesis only: `docs.js pdfResponse` → `lifeHttp` / gate codes `visibility`/`kv`/`coord` → 503, possibly a KV visibility lag right after send. |
+| What is not verified | The hypothesis. Current preview behaviour, because Phase A did not perform a write and did not reproduce the 503. |
+| Owner | SC Agreements |
+| Recommended resolution | After owner approval for preview writes, reproduce with a test account and a test agreement, then root-cause and fix. Do not ship a speculative fix. Do not claim the issue is gone because it was intermittent. |
+
+---
+
+## 2. Other unresolved issues from the Phase A audit
+
+### Disconnected functionality
+
+### GAP-DISC-1 — Invitation email not integrated
+
+| Field | Record |
+|---|---|
+| Severity | Medium (assigned in this register) |
+| Related IDs | E-2, GAP-A5-4, Phase A section 4 item 1 and item 14 |
+| Status | Open |
+| Summary | “Email the link” is visible but cannot send a real invitation, even though Resend is now configured for account mail. |
+| Evidence | `mail.js` refuses unless the transport is the fake test adapter, so `/doc/invite` returns `not-configured`. Button visible in `app.html` on the preview. |
+| Owner | SC Messenger |
+| Recommended resolution | Wire invitation delivery to the existing Resend adapter, or hide the button until it works. Test with a test recipient only, after owner approval. |
+
+### GAP-DISC-2 — Operations console not integrated
+
+| Field | Record |
+|---|---|
+| Severity | Medium (assigned in this register) |
+| Related IDs | AD-1, Phase A section 4 item 2 |
+| Status | Open |
+| Summary | Admin/ops code and UI exist but are not on the request path. |
+| Evidence | `worker/src/ops/*` and `worker/ops-ui/*` are not imported by `worker/src/index.js`. Preview `/ops/` returns 404. Billing-ops tests were not run (payment boundary). |
+| Owner | SC Admin |
+| Recommended resolution | Phase F integration on the preview only, with a role and permission matrix and tests that an ordinary user is denied in both frontend and backend. Do not expose an unguarded console. |
+
+### GAP-DISC-3 — Optional identity check has no provider
+
+| Field | Record |
+|---|---|
+| Severity | Low (assigned in this register) |
+| Related IDs | T-1, Phase A section 4 items 3 and 14 |
+| Status | Open |
+| Summary | “Start optional check” is visible, but no identity provider is connected, so the check cannot become verified. |
+| Evidence | `identity.js` needs a test-only mock binding for a mock; that binding is off. trust-browser 12/12: starting the check stays pending and the page cannot mark it verified. |
+| Owner | SC Designer (hide or explain the control) or SC Agreements (provider work), subject to owner direction |
+| Recommended resolution | Hide or disable the control until a provider exists, or connect a provider when authorised. Do not enable an identity mock on the public preview. |
+
+### GAP-DISC-4 — Billing package not imported
+
+| Field | Record |
+|---|---|
+| Severity | Low for current preview safety (assigned in this register); payment work remains out of scope |
+| Related IDs | BILL-1, PAY-1, Phase A section 4 item 4 |
+| Status | Open; deferred as product billing until separately authorised |
+| Summary | `worker/src/billing/*` exists and is not imported by the running worker. |
+| Evidence | Phase A section 4 item 4. Payment implementation was not inspected. |
+| Owner | Owner (Nchung Gabriel) to authorise any future billing integration; not a current Phase A/B task |
+| Recommended resolution | Leave disconnected. Do not connect it as a side effect of authentication or isolation work. |
+
+### Missing functionality
+
+### GAP-PR-1 — New pricing presentation not on live pages
+
+| Field | Record |
+|---|---|
+| Severity | Medium (assigned in this register) |
+| Related IDs | PR-1, Phase A section 4 items 5 and 12 |
+| Status | Open; NOT STARTED on live pages |
+| Summary | The live pricing page and Buy section still advertise $9/month and $49 Lifetime, which conflicts with the required $5 / $49-year presentation and “no Lifetime”. |
+| Evidence | Preview screenshots of `pricing.html` in EN and FR, desktop and mobile, 1 December 2026. Design mockups exist only under `docs/design-system/`. The page notes that checkout still charges the old amounts. |
+| Owner | SC Designer, after owner approval of a display-only change |
+| Recommended resolution | Update the live presentation only, with checkout unchanged, when the owner approves. Do not migrate the payment provider or change plan IDs in the same step. |
+
+### GAP-MISS-LIVE — Real Google login, real email, and Resend domain checks not performed
+
+| Field | Record |
+|---|---|
+| Severity | Medium (assigned in this register; overlaps GAP-A5-4) |
+| Related IDs | O-1, E-1, Phase A section 4 item 7 |
+| Status | Open; NOT VERIFIED. These tests were correctly not run: they need owner approval. |
+| Summary | Phase A did not perform a real Google login, a real verification email, or a Resend domain verification check. |
+| Evidence | Phase A standing limits and section 4 item 7. `/account/oauth/providers` shows Google ready, but `/start` was not called and no live provider login was completed. Redirect URI registration at the provider was not verifiable from the audit. |
+| Owner | SC Gatekeeper (Google), SC Messenger (email), Owner (Nchung Gabriel) for approval and dashboard confirmation |
+| Recommended resolution | After GAP-A5-1 and GAP-A5-2 are contained, and after the owner confirms the Resend domain and approves the tests, run one real Google login and one real verification email on the preview only, using test accounts. |
+
+### GAP-OAUTH-DEFER — Apple and Microsoft credentials deferred
+
+| Field | Record |
+|---|---|
+| Severity | Low for current customer exposure if the buttons stay “configuration pending” (assigned in this register) |
+| Related IDs | O-2, O-3, Phase A section 4 item 8 |
+| Status | Open; BLOCKED on configuration; deferred by the owner |
+| Summary | Apple and Microsoft sign-in are not configured. The owner has deferred both (Apple because there is no Apple Developer membership; Microsoft to a later time). |
+| Evidence | Preview `/account/oauth/providers` returns `apple: configuration-pending`, `microsoft: configuration-pending`. Buttons show that state. |
+| Owner | Owner (Nchung Gabriel) |
+| Recommended resolution | Keep the buttons in a non-working “configuration pending” state. Do not present unfinished Apple or Microsoft options as available. Do not configure them until the owner authorises it. |
+
+### GAP-CMP-1 — Rendered side-by-side compare missing
+
+| Field | Record |
+|---|---|
+| Severity | Medium (assigned in this register) |
+| Related IDs | CMP-1, D-3, Phase A section 4 item 9 |
+| Status | Open; NOT STARTED |
+| Summary | Field comparison exists; a rendered side-by-side compare does not. |
+| Evidence | Phase A limitation on D-3, restating the earlier completeness audit. `phase4.mjs` 14/14 covers the field change list only. |
+| Owner | SC Agreements |
+| Recommended resolution | Implement and verify a rendered side-by-side compare on the preview. |
+
+### GAP-PDF-ARCH-1 — Immutable stored PDF archive missing
+
+| Field | Record |
+|---|---|
+| Severity | Medium (assigned in this register) |
+| Related IDs | PDF-ARCH-1, Phase A section 4 item 9 |
+| Status | Open; NOT STARTED. Carried from the earlier completeness audit; not independently re-opened beyond Phase A’s restatement. |
+| Summary | There is no stored, immutable PDF archive. The 30 November status report states the PDF is rendered at download time. |
+| Evidence | Phase A section 4 item 9; 30 Nov full status report. |
+| Owner | SC Agreements, after the owner confirms the requirement still stands |
+| Recommended resolution | Confirm the requirement, then implement and verify an immutable archive if it is still in scope. |
+
+### GAP-BK-EXP-1 — Bearer-key expiry and revocation missing
+
+| Field | Record |
+|---|---|
+| Severity | Medium (assigned in this register) |
+| Related IDs | BK-EXP-1, Phase A section 4 item 9 |
+| Status | Open; NOT STARTED. Carried from the earlier completeness audit; not independently re-opened beyond Phase A’s restatement. |
+| Summary | Bearer keys are not expired or revoked as a stored credential. Sign-out on a key account only clears this browser; a copied key still works. Email-account sessions can already be revoked (A-5). |
+| Evidence | Phase A section 4 item 9; 30 Nov full status report. |
+| Owner | SC Gatekeeper or SC Agreements, after the owner confirms the requirement still stands |
+| Recommended resolution | Add expiry and revocation for bearer keys if the requirement remains in scope. |
+
+### Incorrectly exposed behaviour (not already covered above)
+
+### GAP-SURGE-1 — Leftover surge.sh and dormant welcome-mail defaults
+
+| Field | Record |
+|---|---|
+| Severity | Medium (assigned in this register) |
+| Related IDs | ISO-1, PAY-PREV-1, Phase A section 4 item 13 |
+| Status | Open |
+| Summary | Deployed `app.js` still sets `SITE='https://signedchange-app.surge.sh'`. `worker/src/email.js` defaults to the surge.sh site and `termschange@gmail.com` support. Welcome mail is Brevo-only and dormant. |
+| Evidence | Phase A section 2 (static grep of the deployed frontend) and section 4 item 13. The 32-load network audit observed zero requests to surge.sh; the leftover is in source and in the hosted-form return URL, not in observed API traffic. |
+| Owner | SC Scout (isolation / preview safety) and SC Messenger (email defaults) |
+| Recommended resolution | Remove or gate the production/surge defaults in preview builds, and review dormant welcome-mail defaults so they cannot surprise a real inbox. Do not print any newly discovered secrets. |
+
+### GAP-UI-HDR-1 — Header button text clipped
+
+| Field | Record |
+|---|---|
+| Severity | Low (assigned in this register) |
+| Related IDs | Phase A section 4 item 15 |
+| Status | Open |
+| Summary | On app pages, the header button “Create a change record” is clipped at the top. |
+| Evidence | Seen in the Phase A desktop screenshots of app pages (`shot-app-desktop-en.png`, `shot-app-desktop-fr.png`, and related app/account/wizard captures under `/workspace/signedchange-reports/phase-a/`). |
+| Owner | SC Designer |
+| Recommended resolution | Fix the header layout and re-check desktop and mobile, English and French, on the preview. |
+
+### Other Phase A risks
+
+### GAP-R5 — Leftover deploy artifacts on the box
+
+| Field | Record |
+|---|---|
+| Severity | Low (Phase A risk R5) |
+| Related IDs | R5 |
+| Status | Open. These files are on the shared box, not in the repository. |
+| Summary | `/workspace/sc-v2-cfpreview-*/secret/` holds short-lived Cloudflare asset-upload session tokens and deploy scripts. |
+| Evidence | Phase A section 7 (R5). Phase A reported that no API keys were found in them. This register does not quote any token. |
+| Owner | SC Scout, with Owner (Nchung Gabriel) if deletion of box artifacts needs confirmation |
+| Recommended resolution | Delete the leftover session material from the box after confirming it is not the only copy of a needed deploy script. Do not commit those directories. |
+
+### GAP-R8 — Traceability is self-reported and there is no CI
+
+| Field | Record |
+|---|---|
+| Severity | Medium (assigned in this register; Phase A risk R8 had no severity label) |
+| Related IDs | R8, REG-1, CI-1 |
+| Status | Open. This documentation pass improves the independent record but does not add CI. |
+| Summary | The older traceability register was written by the implementing agent. There is no `npm test` script and no CI workflow to enforce the non-payment suites or preview isolation. |
+| Evidence | Phase A sections 3 (R-1 / REG-1), 5 and 7 (R8). `package.json` says “no test specified”. |
+| Owner | SC Scout to propose CI; SC Inspector to require it in release evidence |
+| Recommended resolution | Keep this register and the delivery ledger updated from evidence. Add `npm test` and CI for the non-payment suites, including isolation and PayPal-preview guards once those tests exist. |
+
+---
+
+## 3. Findings carried from the 30 November 2026 status report
+
+Phase A could not locate the prior audit file `/cursor/stores/user/grok-bot/agents/55e0a72d…/assets/01M7Y1ARKXPEA6228DR3JM1CXC.md`. It took some earlier findings from the 30 November full status report. The items below are recorded so they are not silently dropped. They are **not independently re-verified** in Phase A, except where a later Phase A test is noted.
+
+| ID | Item | Phase A follow-up | Working severity | Owner |
+|---|---|---|---|---|
+| GAP-CF-LIFE | Earlier lifecycle flake (22/23 in an addendum run). Later recorded runs, including Phase A, were 23/23. The flake is not proven gone forever. | Phase A: `lifecycle.mjs` 23/23. Still not proven gone. | Low | SC Agreements |
+| GAP-CF-LIMIT | Rate limiting is per process, not global, and resets if the isolate restarts or the map is cleared. | Not re-examined in Phase A. | Medium | SC Agreements / SC Inspector |
+| GAP-CF-PHOTO | Photo object time-to-live and related storage notes from the earlier report (including a two-year TTL mention). | Not re-examined in Phase A. | Low, pending review | SC Agreements |
+
+Unavailable evidence also includes: Resend domain status, Google Cloud redirect registration, and real provider behaviour. Those remain listed under GAP-A5-4 and GAP-MISS-LIVE.
+
+---
+
+## 4. Register index
+
+| ID | Short name | Severity | Source severity | Owner |
+|---|---|---|---|---|
+| GAP-A5-1 | PayPal preview exposure | High | Phase A | SC Scout |
+| GAP-A5-2 | Missing repository-owned preview isolation | High | Phase A | SC Scout |
+| GAP-A5-3 | Credential rotation recommendation | Medium | Phase A | Owner (Nchung Gabriel) |
+| GAP-A5-4 | Email-delivery uncertainty | Medium | Phase A | SC Messenger / Owner (Nchung Gabriel) |
+| GAP-A5-5 | Duplicate-document browser failure | Medium | Assigned here | SC Agreements |
+| GAP-A5-6 | PDF 503 uncertainty | Medium | Assigned here | SC Agreements |
+| GAP-DISC-1 | Invitation email not integrated | Medium | Assigned here | SC Messenger |
+| GAP-DISC-2 | Operations console not integrated | Medium | Assigned here | SC Admin |
+| GAP-DISC-3 | Optional identity check has no provider | Low | Assigned here | SC Designer / SC Agreements |
+| GAP-DISC-4 | Billing package not imported | Low (out of scope) | Assigned here | Owner (Nchung Gabriel) |
+| GAP-PR-1 | Pricing presentation not on live pages | Medium | Assigned here | SC Designer |
+| GAP-MISS-LIVE | Real Google, email and domain checks not performed | Medium | Assigned here | SC Gatekeeper / SC Messenger / Owner (Nchung Gabriel) |
+| GAP-OAUTH-DEFER | Apple and Microsoft credentials deferred | Low | Assigned here | Owner (Nchung Gabriel) |
+| GAP-CMP-1 | Rendered side-by-side compare missing | Medium | Assigned here | SC Agreements |
+| GAP-PDF-ARCH-1 | Immutable stored PDF archive missing | Medium | Assigned here | SC Agreements |
+| GAP-BK-EXP-1 | Bearer-key expiry and revocation missing | Medium | Assigned here | SC Gatekeeper / SC Agreements |
+| GAP-SURGE-1 | Leftover surge.sh and email.js defaults | Medium | Assigned here | SC Scout / SC Messenger |
+| GAP-UI-HDR-1 | Header button text clipped | Low | Assigned here | SC Designer |
+| GAP-R5 | Leftover deploy artifacts on the box | Low | Phase A | SC Scout |
+| GAP-R8 | No CI; register was self-reported | Medium | Assigned here | SC Scout / SC Inspector |
+| GAP-CF-LIFE | Historical lifecycle flake | Low | Assigned here | SC Agreements |
+| GAP-CF-LIMIT | Rate limit is per process | Medium | Assigned here | SC Agreements / SC Inspector |
+| GAP-CF-PHOTO | Photo TTL notes not re-examined | Low | Assigned here | SC Agreements |
+
+**Counts:** 23 open gaps. Severity (working labels): 2 high, 14 medium, 7 low. No gap is marked closed or ACCEPTED.
+
+Phase A section 4 listed 15 disconnected, missing or incorrectly exposed items. Mapping: 1 → GAP-DISC-1; 2 → GAP-DISC-2; 3 → GAP-DISC-3; 4 → GAP-DISC-4; 5 and 12 → GAP-PR-1; 6 → GAP-A5-6; 7 → GAP-MISS-LIVE and GAP-A5-4; 8 → GAP-OAUTH-DEFER; 9 → GAP-CMP-1, GAP-PDF-ARCH-1, GAP-BK-EXP-1; 10 → GAP-A5-2; 11 → GAP-A5-1; 13 → GAP-SURGE-1; 14 → GAP-DISC-1 and GAP-DISC-3; 15 → GAP-UI-HDR-1. Section 7 risks R1–R8 map to GAP-A5-1, GAP-A5-2, GAP-A5-4, GAP-A5-3, GAP-R5, GAP-A5-5, GAP-A5-6 and GAP-R8.
+
