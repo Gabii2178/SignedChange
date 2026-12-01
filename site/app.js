@@ -58,7 +58,7 @@ const TPL={
 const FK=['title','biz','bizCo','bizRole','contact','client','clientCo','clientRole','clientContact','job','contractDate','origAmount','desc','priceDir','price','currency','taxRate','newDate','daysAdded','payTerms','payCustom','payMethod','date','lang'];
 const userTpls=()=>{try{return JSON.parse(localStorage.getItem(UK))||{}}catch(e){return{}}};
 const ts=$('tpl');const TPL_KEYS=['freelance','designrev','webbuild','writing','photovideo','freelancemilestone','software','sitemaint','saaschange','itsupport','techconsult','construction','materials','renovation','propmaint','landlord','jobschedule','duties','employment','compensation','rolechange','duration','campaign','social','adbudget','branding','agency','supplier','purchase','deliverydate','partner','consultant','smallbiz','installments','deadline','paymiles','balance','training','course','event','eventbudget','transport','servicemaint','hospitality','agriculture','contractor','deposit','custom'];
-function tplOptionLabel(k){const t=TPL[k];if(!t)return k;return t.blank?'Blank (write your own)':(t.title||k)}
+function tplOptionLabel(k){const t=TPL[k];if(!t)return k;return t.blank?(window.scT?scT('tpl.custom'):'Blank (write your own)'):(t.title||k)}
 function fillTpls(){const keep=ts.value;ts.textContent='';const add=(k,v,g)=>{const o=document.createElement('option');o.value=k;o.textContent=v;(g||ts).appendChild(o)};
  TPL_KEYS.forEach(k=>add(k,tplOptionLabel(k)));
  const u=userTpls();if(Object.keys(u).length){const g=document.createElement('optgroup');g.label=window.scT?scT('tpl.mine'):'My templates';Object.keys(u).forEach(n=>add('u:'+n,n,g));ts.appendChild(g)}
@@ -144,7 +144,10 @@ loading=false;sync();hilite();
 let acct=null;try{acct=JSON.parse(localStorage.getItem(AK))}catch(e){}
 let sessionToken='';try{sessionToken=localStorage.getItem('sc_session')||''}catch(e){}
 const H=()=>sessionToken?{Authorization:'Bearer '+sessionToken}:(acct?{Authorization:'Bearer '+acct.id+'.'+acct.key}:{});
-async function api(p,o={}){const r=await fetch(API+p,{...o,headers:{'Content-Type':'application/json',...H(),...(o.headers||{})}});let j={};try{j=await r.json()}catch(e){}j._s=r.status;return j}
+// R9: a 429 on a read (GET) is retried once, only when the server sent Retry-After of at most 8 seconds. Writes are never retried.
+async function api(p,o={},_retry=0){const r=await fetch(API+p,{...o,headers:{'Content-Type':'application/json',...H(),...(o.headers||{})}});let j={};try{j=await r.json()}catch(e){}j._s=r.status;
+ if(r.status===429&&!_retry&&(!o.method||o.method==='GET')){const ra=Number(r.headers&&r.headers.get('Retry-After'));if(Number.isFinite(ra)&&ra>0&&ra<=8){await new Promise(res=>setTimeout(res,ra*1000));return api(p,o,1)}}
+ return j}
 async function ensure(){if(acct)return acct;const j=await api('/account/new',{method:'POST'});if(!j.ok)throw new Error(j.error||'Could not start. Please try again.');acct={id:j.id,key:j.key};localStorage.setItem(AK,JSON.stringify(acct));if(window.scTrack)scTrack('sign_up',{method:'app'});return acct}
 let state=null;
 const links=()=>{try{return JSON.parse(localStorage.getItem(LK))||{}}catch(e){return{}}};
@@ -222,18 +225,29 @@ async function showDetail(d){const box=$('detail');if(!box)return;box.hidden=fal
   const withFields=(histRes.history||[]).filter(v=>v&&v.fields&&v.hash);
   const currentRow=withFields.filter(v=>v.hash===histRes.hash).pop();
   const earlierRow=[...withFields].reverse().find(v=>currentRow&&v.hash!==currentRow.hash);
-  if(currentRow&&earlierRow){const cmp=await api('/doc/compare?d='+encodeURIComponent(d.id)+'&left='+encodeURIComponent(earlierRow.hash)+'&right='+encodeURIComponent(currentRow.hash));
+  if(currentRow&&earlierRow){const cmp=await api('/doc/compare?d='+encodeURIComponent(d.id)+'&left='+encodeURIComponent(earlierRow.hash)+'&right='+encodeURIComponent(currentRow.hash)+'&lang='+(document.documentElement.lang==='fr'?'fr':'en'));
    const box=document.createElement('section');box.id='detailCompare';const h3=document.createElement('h3');h3.textContent=window.scT?scT('compare.title'):'What changed';box.appendChild(h3);
    const cap=document.createElement('p');cap.className='small';cap.textContent=(window.scT?scT('compare.which',{left:earlierRow.action||'earlier',right:currentRow.action||'current'}):('Comparing '+ (earlierRow.action||'earlier')+' with '+(currentRow.action||'current')+'. The stored agreement was not changed.'));box.appendChild(cap);
    if(!cmp.ok){const p=document.createElement('p');p.className='small';p.textContent=cmp.error||(window.scT?scT('compare.missing'):'That version has no stored fields to compare.');box.appendChild(p);}
    else if(!(cmp.changes||[]).length){const p=document.createElement('p');p.className='small';p.textContent=window.scT?scT('compare.same'):'Those stored versions use the same fields.';box.appendChild(p);}
    else{const ul=document.createElement('ul');(cmp.changes||[]).forEach(change=>{const li=document.createElement('li');li.className=change.kind+(change.money?' money':'')+(change.schedule?' schedule':'');const label=change.field;const word=change.kind==='added'?(window.scT?scT('compare.added'):'Added'):change.kind==='removed'?(window.scT?scT('compare.removed'):'Removed'):(window.scT?scT('compare.changed'):'Changed');li.textContent=change.kind==='changed'?word+' '+label+': '+change.from+' → '+change.to:word+' '+label+': '+(change.to||change.from);ul.appendChild(li)});box.appendChild(ul);}
+   if(cmp.ok&&Array.isArray(cmp.sideBySide)&&cmp.sideBySide.length){renderSideBySide(box,cmp)}
    trail.appendChild(box);}
  }
  $('detailBody').appendChild(trail)}
 if($('detailClose'))$('detailClose').addEventListener('click',()=>{$('detail').hidden=true;$('history').hidden=false});
 if($('nextPage'))$('nextPage').addEventListener('click',()=>{const c=$('nextPage').dataset.cursor;if(!c)return;pageCursors=pageCursors.slice(0,pageIndex+1);pageCursors.push(c);pageIndex++;refresh(c)});
 if($('prevPage'))$('prevPage').addEventListener('click',()=>{if(pageIndex<1)return;pageIndex--;refresh(pageCursors[pageIndex]||undefined)});
+// R12 rendered side-by-side comparison of two stored versions. Read-only; textContent only (no HTML from data).
+function renderSideBySide(box,cmp){const T=(k,v,f)=>window.scT?scT(k,v):f;const wrap=document.createElement('div');wrap.id='detailSideBySide';wrap.className='side-by-side';
+ const h4=document.createElement('h4');h4.textContent=T('compare.sideTitle',null,'Side by side');wrap.appendChild(h4);
+ const tbl=document.createElement('table');const thead=document.createElement('thead');const hr=document.createElement('tr');
+ [T('compare.section',null,'Section'),T('compare.earlierN',{n:cmp.left.n||'?'},'Earlier (version '+(cmp.left.n||'?')+')'),T('compare.currentN',{n:cmp.right.n||'?'},'Current (version '+(cmp.right.n||'?')+')')].forEach(x=>{const th=document.createElement('th');th.scope='col';th.textContent=x;hr.appendChild(th)});thead.appendChild(hr);tbl.appendChild(thead);
+ const tb=document.createElement('tbody');cmp.sideBySide.forEach(r=>{const tr=document.createElement('tr');tr.className='sbs-'+r.kind;tr.dataset.field=r.field;const th=document.createElement('th');th.scope='row';th.textContent=r.label;
+  const a=document.createElement('td');a.textContent=r.left||'—';const b=document.createElement('td');b.textContent=r.right||'—';
+  if(r.kind!=='same'){const m=document.createElement('span');m.className='sbs-mark';m.textContent=' '+T('compare.'+r.kind,null,r.kind);th.appendChild(m)}
+  tr.append(th,a,b);tb.appendChild(tr)});tbl.appendChild(tb);wrap.appendChild(tbl);
+ const note=document.createElement('p');note.className='small';note.textContent=T('compare.sideNote',null,'Both columns come from stored versions. Nothing was changed.');wrap.appendChild(note);box.appendChild(wrap)}
 function editDraft(d){markDraft(d.id,d.hash||'');const f={...d.fields};setF({priceDir:'inc',payTerms:'',...f,lines:f.lines||[]});photos=[];thumbs();location.hash='create';$('draftNote').textContent=window.scT?scT('draft.saved'):'Draft saved on the server. Nobody can open it until you create the signing link.';api('/doc/draft?d='+encodeURIComponent(d.id)).then(j=>{if(draftId!==d.id||!j.ok||!Array.isArray(j.attachments))return;photos=j.attachments.filter(Boolean);thumbs()}).catch(()=>{});toast(window.scT?scT('draft.edit'):'Edit draft');}
 function dup(d){if($('desc').value.trim()&&!confirm('Replace the form with a copy of this document?'))return;markDraft('','');const f={...d.fields};
  setF({priceDir:'inc',payTerms:'',...f,date:new Date().toISOString().slice(0,10),lines:f.lines||[]});location.hash='create';toast(d.status==='signed'||d.status==='cancelled'?'Copied into a new form. The finished record is not changed.':d.status==='declined'?'Copied. Edit it to address their reason, then sign and send again.':'Copied into the form. Edit and sign to create a new document.');hilite()}
@@ -348,16 +362,17 @@ function authSay(t, j){if(!$('authMsg'))return;if(j&&j.delivery==='not-configure
 async function authSend(path, body){const j=await api(path,{method:'POST',body:JSON.stringify(body)});authSay(j.message||j.error||'', j);if(j.session){sessionToken=j.session;localStorage.setItem('sc_session',sessionToken);refresh();loadSessions()}return j}
 function oauthLabel(name, state){const pending=window.scT?scT('auth.pending'):'configuration pending';return state==='ready'?name:name+' — '+pending}
 async function loadOauth(){if(!$('oauthGoogle'))return;let j={};try{j=await api('/account/oauth/providers')}catch(e){j={}}
- const map={google:'oauthGoogle',apple:'oauthApple',microsoft:'oauthMicrosoft'};
+ const map={google:'oauthGoogle'};
  Object.entries(map).forEach(([name,id])=>{const el=$(id);if(!el)return;const state=j.providers&&j.providers[name]||'configuration-pending';el.dataset.state=state;el.textContent=oauthLabel(name[0].toUpperCase()+name.slice(1), state)});
- if($('oauthMsg'))$('oauthMsg').textContent=window.scT?scT('auth.pendingHelp'):'Provider configuration is pending. These buttons do not sign you in.'}
+ const googleState=j.providers&&j.providers.google||'configuration-pending';
+ if($('oauthMsg'))$('oauthMsg').textContent=googleState==='ready'?'':(window.scT?scT('auth.pendingHelp'):'Provider configuration is pending. These buttons do not sign you in.')}
 document.addEventListener('click',async e=>{const el=e.target.closest&&e.target.closest('[data-provider]');if(!el)return;e.preventDefault();if(el.dataset.state!=='ready'){if($('oauthMsg'))$('oauthMsg').textContent=window.scT?scT('auth.pendingHelp'):'Provider configuration is pending. These buttons do not sign you in.';return}
- try{const j=await api('/account/oauth/'+el.dataset.provider+'/start');const url=j&&j.url||'';if(/^https:\/\/(accounts\.google\.com|appleid\.apple\.com|login\.microsoftonline\.com)\//.test(url)){location.href=url;return}if($('oauthMsg'))$('oauthMsg').textContent=j.message||j.error||(window.scT?scT('auth.pendingHelp'):'Sign-in did not start.')}catch(err){if($('oauthMsg'))$('oauthMsg').textContent=window.scT?scT('auth.pendingHelp'):'Sign-in did not start.'}});
+ try{const j=await api('/account/oauth/'+el.dataset.provider+'/start');const url=j&&j.url||'';if(el.dataset.provider==='google'&&/^https:\/\/accounts\.google\.com\//.test(url)){location.href=url;return}if($('oauthMsg'))$('oauthMsg').textContent=j.message||j.error||(window.scT?scT('auth.pendingHelp'):'Sign-in did not start.')}catch(err){if($('oauthMsg'))$('oauthMsg').textContent=window.scT?scT('auth.pendingHelp'):'Sign-in did not start.'}});
 loadOauth();
 if($('authModeRegister'))$('authModeRegister').addEventListener('click',()=>{authMode='register';$('authSubmit').textContent=window.scT?scT('auth.register'):'Create account'});
 if($('authModeLogin'))$('authModeLogin').addEventListener('click',()=>{authMode='login';$('authSubmit').textContent=window.scT?scT('auth.login'):'Log in'});
 if($('authModeForgot'))$('authModeForgot').addEventListener('click',()=>{authMode='forgot';$('authSubmit').textContent=window.scT?scT('auth.forgot'):'Forgot password'});
-if($('authSubmit'))$('authSubmit').addEventListener('click',()=>{const email=$('authEmail').value,password=$('authPassword').value;if(authMode==='login')authSend('/account/login',{email,password});else if(authMode==='forgot')authSend('/account/forgot',{email});else authSend('/account/register',{email,password})});
+if($('authSubmit'))$('authSubmit').addEventListener('click',()=>{const email=$('authEmail').value,password=$('authPassword').value;const lang=document.documentElement.lang==='fr'?'fr':'en';if(authMode==='login')authSend('/account/login',{email,password,lang});else if(authMode==='forgot')authSend('/account/forgot',{email,lang});else authSend('/account/register',{email,password,lang})});
 if($('authVerify'))$('authVerify').addEventListener('click',()=>authSend('/account/verify',{token:$('authToken').value}));
 if($('authReset'))$('authReset').addEventListener('click',()=>authSend('/account/reset',{token:$('authToken').value,password:$('authPassword').value}));
 (function consumeMailLink(){const m=/^#(verify|reset)=([\w-]{20,100})/.exec(location.hash||'');if(!m||!$('authToken'))return;const token=m[2];$('authToken').value=token;history.replaceState(null,'',location.pathname+location.search+'#account');if(m[1]==='verify')authSend('/account/verify',{token}).then(j=>{if($('authMsg')&&!$('authMsg').textContent&&!(j&&j.ok))$('authMsg').textContent='The confirmation link is ready. Choose Confirm email.'}).catch(()=>{if($('authMsg')&&!$('authMsg').textContent)$('authMsg').textContent='The confirmation link is ready. Choose Confirm email.'});else if($('authMsg'))$('authMsg').textContent=window.scT?scT('auth.resetHint'):'Enter a new password, then set it. This link works once.'})();

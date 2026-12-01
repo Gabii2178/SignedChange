@@ -37,19 +37,23 @@
       if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
     });
   }
+  function themeAria(mode, lang) {
+    if (lang === 'fr') return 'Thème, ' + ({ system: 'comme cet appareil', light: 'clair', dark: 'sombre' }[mode] || mode);
+    return 'Theme, ' + (mode === 'system' ? 'match this device' : mode);
+  }
   function paint(root) {
     var mode = storedTheme();
     root.querySelectorAll('[data-theme-choice]').forEach(function (b) {
       b.setAttribute('aria-checked', b.getAttribute('data-theme-choice') === mode ? 'true' : 'false');
     });
     var icon = mode === 'light' ? 'sun' : mode === 'dark' ? 'moon' : 'monitor';
+    var lang = 'en';
+    try { lang = localStorage.getItem('sc_lang') === 'fr' ? 'fr' : 'en'; } catch (e) {}
     var themeBtn = root.querySelector('.theme-btn');
     if (themeBtn) {
       themeBtn.innerHTML = svg(icon);
-      themeBtn.setAttribute('aria-label', 'Theme, ' + (mode === 'system' ? 'match this device' : mode));
+      themeBtn.setAttribute('aria-label', themeAria(mode, lang));
     }
-    var lang = 'en';
-    try { lang = localStorage.getItem('sc_lang') === 'fr' ? 'fr' : 'en'; } catch (e) {}
     var langBtn = root.querySelector('.lang-btn');
     if (langBtn) {
       var tag = langBtn.querySelector('.en-tag');
@@ -97,7 +101,7 @@
       themeMenu.hidden = true;
       themeBtn.setAttribute('aria-expanded', 'false');
       var live = host.querySelector('.pref-live');
-      if (live) live.textContent = 'Theme set to ' + b.getAttribute('data-theme-choice');
+      if (live) { var fr = !!(window.scLang && window.scLang() === 'fr'); var c = b.getAttribute('data-theme-choice'); live.textContent = fr ? 'Thème : ' + ({ system: 'comme cet appareil', light: 'clair', dark: 'sombre' }[c] || c) : 'Theme set to ' + c; }
       themeBtn.focus();
     });
     langMenu.addEventListener('click', function (e) {

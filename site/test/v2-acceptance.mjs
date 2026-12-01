@@ -536,6 +536,25 @@ try {
     const image = await call('Page.captureScreenshot', { format: 'png' });
     writeFileSync(join(art, name), Buffer.from(image.result.data, 'base64'));
   }
+  // R12: rendered side-by-side comparison of the same two stored versions (read-only).
+  const sbs = await evaluate(`(() => {
+    const w = document.getElementById('detailSideBySide');
+    if (!w) return { ok: false };
+    const heads = [...w.querySelectorAll('thead th')].map(x => x.textContent.trim());
+    const changed = [...w.querySelectorAll('tbody tr.sbs-changed')].map(tr => tr.dataset.field);
+    const desc = w.querySelector('tbody tr[data-field="desc"]');
+    return { ok: true, heads, changed, desc: desc ? [...desc.querySelectorAll('td')].map(td => td.textContent) : [], html: /<script|onerror/i.test(w.innerHTML) };
+  })()`);
+  t('25b side-by-side shows both stored versions in columns with the changed wording marked', sbs.ok === true && sbs.heads.length === 3 && /Earlier/.test(sbs.heads[1]) && /Current/.test(sbs.heads[2]) && sbs.changed.includes('desc') && /Edited draft wording/.test((sbs.desc || [])[1] || '') && sbs.html === false);
+  for (const [name, width, height] of [['v2-r12-side-by-side-desktop.png', 1280, 800], ['v2-r12-side-by-side-mobile.png', 390, 844]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 700 });
+    await evaluate(`(() => { const box = document.getElementById('detailSideBySide'); if (box) box.scrollIntoView({ block: 'start' }); })()`);
+    await sleep(250);
+    const image = await call('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(join(art, name), Buffer.from(image.result.data, 'base64'));
+  }
+  const sbsFit = await evaluate(`(() => ({ page: document.documentElement.scrollWidth, vw: window.innerWidth }))()`);
+  t('25c side-by-side does not widen the page on a 390px phone', sbsFit.page <= sbsFit.vw + 1);
   const photoUi = await evaluate(`(async () => {
     const edit = [...document.querySelectorAll('#history button')].find(el => el.textContent.trim() === 'Edit draft');
     if (!edit) return { ok: false, reason: 'no edit' };

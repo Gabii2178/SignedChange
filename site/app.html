@@ -19,12 +19,7 @@
 <header class="site-nav">
   <a class="brand" href="index.html"><img src="brand/horizontal-dark.svg" alt="SignedChange" width="210" height="32"></a>
   <button id="burger" class="menu-btn" type="button" aria-expanded="false" aria-controls="menu" data-i18n="nav.menu">Menu</button>
-  <nav id="menu" aria-label="Primary">
-    <a href="product.html" data-i18n="nav.product">Product</a>
-    <a href="pricing.html" data-i18n="nav.pricing">Pricing</a>
-    <a href="app.html" data-i18n="nav.documents">Documents</a>
-    <a class="accent" href="app.html#create" data-i18n="nav.create">Create a change record</a>
-  </nav>
+  <nav id="menu" aria-label="Primary"><a href="product.html" data-i18n="nav.product">Product</a><a href="services.html" data-i18n="nav.solutions">Solutions</a><a href="resources.html" data-i18n="nav.resources">Resources</a><a href="pricing.html" data-i18n="nav.pricing">Pricing</a><a href="about.html" data-i18n="nav.about">About</a><a href="app.html#account" data-i18n="nav.account">Account</a><a class="accent" href="app.html#create" data-i18n="nav.create">Create a change record</a></nav>
 <div class="prefs"><label class="prefs-label"><span data-i18n="pref.lang">Language</span> <select id="sc-lang" aria-label="Language"><option value="en">English</option><option value="fr">Français</option></select></label><label class="prefs-label"><span data-i18n="pref.theme">Theme</span> <select id="sc-theme" aria-label="Theme"><option value="system" data-i18n="theme.system">System</option><option value="light" data-i18n="theme.light">Light</option><option value="dark" data-i18n="theme.dark">Dark</option></select></label></div></header>
 <div class="app-shell">
 <nav class="app-nav" aria-label="Application">
@@ -41,7 +36,7 @@
   <div class="doc-tools">
     <div>
       <label for="docFind" data-i18n="list.find">Find on this page</label>
-      <input id="docFind" type="search" placeholder="Title, name or status">
+      <input id="docFind" type="search" placeholder="Title, name or status" data-i18n-placeholder="list.findPh">
     </div>
     <div>
       <label for="docStatus" data-i18n="list.status">Status</label>
@@ -267,8 +262,6 @@
     <h3 data-i18n="auth.providers">Other sign-in</h3>
     <p>
       <button type="button" class="btn secondary" id="oauthGoogle" data-provider="google">Google</button>
-      <button type="button" class="btn secondary" id="oauthApple" data-provider="apple">Apple</button>
-      <button type="button" class="btn secondary" id="oauthMicrosoft" data-provider="microsoft">Microsoft</button>
     </p>
     <p id="oauthMsg" class="help" role="status"></p>
     <h3 data-i18n="auth.sessions">Sessions on this account</h3>
@@ -308,7 +301,7 @@
     <details open><summary>Account key</summary>
       <p class="keywarn"><b>Never share this key.</b> Anyone who has it can open, download and delete your documents. SignedChange will never ask you for it.</p>
       <label for="akey">Key on this device</label>
-      <input id="akey" readonly placeholder="Created with your first document">
+      <input id="akey" readonly placeholder="Created with your first document" data-i18n-placeholder="account.keyPh">
       <button class="btn secondary" id="copykey" type="button">Copy key</button>
       <button class="btn ghost" id="revealkey" type="button">Reveal key</button>
       <button class="btn ghost" id="signout" type="button" data-i18n="account.signout">Sign out on this device</button>

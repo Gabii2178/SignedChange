@@ -7,6 +7,7 @@ async function go(id){$('vmsg').textContent='';$('vres').hidden=true;if(!/^[\w-]
   if(!j.creator||!j.other||!Array.isArray(j.attachments)){$('vmsg').textContent=t('verify.down');return}
   const statusKey={signed:'status.signed',pending:'status.pending',declined:'status.declined',cancelled:'status.cancelled',confirming:'status.confirming'}[j.status];
   $('vstat').textContent=statusKey?t(statusKey):j.status;const R=$('vrows');R.textContent='';
+  if(j.integrity==='legacy-unverifiable'){const n=document.createElement('p');n.className='ferr';n.id='vlegacy';n.setAttribute('role','note');n.textContent=t('verify.legacy');R.appendChild(n)}
   const p=o=>o.name+(o.role?', '+o.role:'')+(o.company?' – '+o.company:'');
   const rows=[[t('verify.l.document'),(j.title||'')+(j.coNo?' '+t('verify.l.co',{n:j.coNo}):'')],[t('verify.l.id'),j.id],[t('verify.l.date'),j.date],j.contractDate&&[t('verify.l.contract'),j.contractDate],[t('verify.l.creator'),p(j.creator)],[t('verify.l.other'),p(j.other)],
    [t('verify.l.created'),ut(j.created)],j.signedAt&&[t('verify.l.signed'),ut(j.signedAt)+' '+(j.mode==='inperson'?t('verify.l.inPerson'):t('verify.l.remote'))],j.declinedAt&&[t('verify.l.declined'),ut(j.declinedAt)],

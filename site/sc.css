@@ -100,13 +100,16 @@ h1, h2, h3 { color: var(--sc-navy); line-height: 1.25; font-weight: 700; }
 .compact-prefs { order: 2; }
 .menu-btn { order: 3; }
 #menu { order: 4; }
-@media (max-width: 767px) {
-  .site-nav { flex-wrap: nowrap; gap: 4px; }
+/* Phase D: the full inline menu needs about 1200px (French labels are longer). Below that the Menu button is used, so tablets get one tidy header row instead of three wrapped rows. */
+@media (max-width: 1199px) {
+  .site-nav { flex-wrap: nowrap; gap: 4px; position: relative; }
   .brand { flex: 1 1 auto; }
-  .brand img { max-width: 112px; height: auto; }
   .compact-prefs { margin-left: auto; flex: 0 0 auto; }
 }
-@media (min-width: 768px) {
+@media (max-width: 767px) {
+  .brand img { max-width: 112px; height: auto; }
+}
+@media (min-width: 1200px) {
   #menu { order: 2; }
   .compact-prefs { order: 3; margin-left: auto; }
 }
@@ -117,10 +120,15 @@ h1, h2, h3 { color: var(--sc-navy); line-height: 1.25; font-weight: 700; }
 #menu .accent { display: inline-block; margin-top: 12px; background: var(--sc-amber); color: var(--sc-ink); border-radius: 8px; padding: 0 16px; font-weight: 700; border: 0; text-align: center; width: 100%; }
 @media (min-width: 768px) {
   :root { --sc-space: 24px; }
+}
+@media (max-width: 1199px) {
+  #menu { top: 100%; box-shadow: 0 8px 24px rgba(14,26,39,.18); }
+}
+@media (min-width: 1200px) {
   .menu-btn { display: none; }
   #menu { display: flex; position: static; background: transparent; padding: 0; margin-left: 12px; align-items: center; gap: 12px; flex-wrap: wrap; }
   #menu a { color: #fff; border: 0; line-height: 1.2; min-height: 36px; display: inline-flex; align-items: center; }
-  #menu .accent { flex: 0 0 auto; white-space: nowrap; box-sizing: border-box; height: 40px; min-height: 40px; max-height: 40px; padding: 0 12px; line-height: 1; }
+  #menu .accent { flex: 0 0 auto; white-space: nowrap; box-sizing: border-box; height: 40px; min-height: 40px; max-height: 40px; padding: 0 12px; line-height: 1.2; display: inline-flex; align-items: center; justify-content: center; }
   #menu a[aria-current="page"] { box-shadow: inset 0 -2px 0 var(--sc-amber); }
   #menu .accent { width: auto; margin: 0; background: var(--sc-amber); color: var(--sc-ink); }
 }
@@ -327,3 +335,21 @@ html[dir="rtl"] input, html[dir="rtl"] textarea { text-align: start; }
 html[dir="rtl"] .stepbar { flex-direction: row-reverse; }
 #fxSuggest p, #idv p { margin: 0 0 8px; }
 #fxApprox { margin-top: 8px; }
+/* Phase D: hide controls for features that do not work yet. The markup, scripts and backend stay in place,
+   so each one can come back by deleting its rule here once the feature is real.
+   - Apple and Microsoft sign-in: no provider credentials exist.
+   - Optional identity check: no identity provider is connected.
+   - "Email the link": the Worker has no real mail transport for invitations, so it can only answer "not set up". */
+#oauthApple, #oauthMicrosoft, [data-provider="apple"], [data-provider="microsoft"] { display: none !important; }
+#idv, h2:has(+ #idv) { display: none !important; }
+#emailLink { display: none !important; }
+
+/* R12 rendered side-by-side comparison (read-only) */
+.side-by-side { margin-top: 12px; overflow-x: auto; }
+.side-by-side table { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
+.side-by-side th, .side-by-side td { border: 1px solid rgba(127,127,127,.35); padding: 6px 8px; vertical-align: top; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.side-by-side thead th { font-weight: 700; }
+.side-by-side tbody th { width: 28%; font-weight: 600; }
+.side-by-side tr.sbs-changed td, .side-by-side tr.sbs-added td, .side-by-side tr.sbs-removed td { background: rgba(245,166,35,.16); }
+.side-by-side .sbs-mark { font-weight: 400; font-size: 12px; opacity: .8; }
+@media (max-width: 600px) { .side-by-side table { font-size: 13px; } .side-by-side tbody th { width: 34%; } }

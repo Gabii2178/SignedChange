@@ -95,7 +95,9 @@
       return;
     }
     offer = suggestion.currency;
-    text.textContent = 'Suggested display currency: ' + suggestion.currency + ' (approximate country ' + (suggestion.country || 'unknown') + '). This does not change the agreement currency.';
+    const tr = (key, fallback, vars) => (window.scT ? scT(key, vars) : fallback);
+    const country = suggestion.country || tr('fx.unknownCountry', 'unknown');
+    text.textContent = tr('fx.suggest', 'Suggested display currency: ' + suggestion.currency + ' (approximate country: ' + country + '). This does not change the agreement currency.', { currency: suggestion.currency, country });
     box.hidden = false;
   }
   function fillSelect() {
@@ -119,9 +121,12 @@
     }
     const meta = document.getElementById('fxMeta');
     if (meta) {
-      if (rates && rates.ok) meta.textContent = 'Rates: ' + rates.source + '. ECB date ' + rates.date + '. Approximate' + (rates.fallback ? ', from the last saved rate' : '') + '.';
-      else if (rates && rates.stale) meta.textContent = 'The exchange rate is too old to show' + (rates.date ? ' (' + rates.date + ')' : '') + '.';
-      else meta.textContent = 'Exchange rates are unavailable. Agreement amounts stay as written.';
+      const tr = (key, fallback, vars) => (window.scT ? scT(key, vars) : fallback);
+      if (rates && rates.ok) meta.textContent = rates.fallback
+        ? tr('fx.ratesFallback', 'Rates: ' + rates.source + '. ECB date: ' + rates.date + '. Approximate, from the last saved rate.', { source: rates.source, date: rates.date })
+        : tr('fx.rates', 'Rates: ' + rates.source + '. ECB date: ' + rates.date + '. Approximate.', { source: rates.source, date: rates.date });
+      else if (rates && rates.stale) meta.textContent = tr('fx.metaStale', 'The exchange rate is too old to show' + (rates.date ? ' (' + rates.date + ')' : '') + '.', { date: rates.date ? ' (' + rates.date + ')' : '' });
+      else meta.textContent = tr('fx.unavailable', 'Exchange rates are unavailable. Agreement amounts stay as written.');
     }
     paint();
   }
