@@ -28,6 +28,8 @@ Requirement IDs in the first tables come from the Phase A audit. Where `docs/v2-
 
 ## 1. Status summary
 
+> **Integration update (t318u, 1 Dec 2026, ~04:45 WAT):** statuses for the integrated working tree are in **section 8**. Sections 1–7 are kept unchanged as the Phase A / Scout record. Nothing is ACCEPTED; nothing new is DEPLOYED.
+
 Primary status is the single bucket used for the counts. Qualifiers (live verification, configuration, integration) are in the table and must not be ignored. Compound rows are not counted twice.
 
 | Primary status | Count | IDs |
@@ -193,3 +195,60 @@ These six items are recorded explicitly, as required. None of them is marked ver
 - It does not claim that versions 1–9 of the preview Worker, or any production settings, were reviewed in Phase A.
 - It does not include the Phase A audit report itself as a requirement to rewrite. That report is preserved unchanged (`docs/V2_PHASE_A_ENVIRONMENT_AUDIT.md`).
 
+
+---
+
+## 7. SC Scout Phase A update (1 Dec 2026, ~03:35 WAT; working tree only, not committed)
+
+| ID | Status | Evidence | Remaining |
+|---|---|---|---|
+| ISO-1 | IMPLEMENTED + TESTED locally (uncommitted). Not DEPLOYED. | `preview/wrangler.preview.jsonc` (preview name, preview KV `a96987e4…` re-read via Cloudflare GET 1 Dec, no routes, loopback PayPal stubs, `find_additional_modules: false`), `preview/check-preview-env.mjs`, `docs/V2_PREVIEW_DEPLOY_RUNBOOK.md`; Wrangler 4.169.1 `--dry-run` shows only preview bindings. Guard files from `/workspace/sc-paypal-guard` copied in unmodified for testing. | Commit (with the guard, which the coordinator pushes), owner decision on `GOOGLE_CLIENT_ID` (runbook step 0), approved preview deploy, then deployed-version and live evidence. |
+| PAY-PREV-1 | Guard IMPLEMENTED + TESTED locally by the coordinator; SC Scout re-ran 15/15. Live preview still NOT guarded. | Live read-only GET 03:31 WAT: `/preview-build.json` 404, `x-signedchange-preview: throwaway`, `app.html`/`app.js` still reference PayPal and the production API origin (`sc-scout-evidence/live-preview-current.json`). | Deploy the guarded build (approval required). |
+| CI-1 | IMPLEMENTED locally (uncommitted), not run on GitHub. | `.github/workflows/preview-guard.yml`; locally `node --test preview/test/*.test.mjs` = 37 pass / 0 fail. | Commit and observe a real CI run. Non-preview suites still not in CI. |
+
+
+## 8. Integration update — SC Coordinator integration pass (owner brief t318u)
+
+Prepared 1 Dec 2026, ~04:45 WAT (Africa/Lagos, UTC+1). One integrated working tree: `/workspace/sc-integration`, branch
+`Gabii2178-patch-1`, base `5c7b8755b01f66ddc253cfc9d2bc194757e27b0b` (verified: that commit contains only
+`docs/V2_CONSOLIDATED_COORDINATOR_REPORT.md`). **Uncommitted. Not pushed. Not deployed.** Every "TESTED" below means
+the named local suite passed on this one tree in the run `node scripts/test-all.mjs` (log `r15-full.txt`: 42/43 suites,
+1335 checks passed, 1 failed). Local TESTED is not preview TESTED. Nothing is ACCEPTED.
+
+| ID | Status now (this tree) | Evidence (suite, local) | Remaining / owner |
+|---|---|---|---|
+| A-1 | DEPLOYED (older preview code); integrated tree TESTED | accounts 35/35, oauth 48/48 | — |
+| A-2 | DEPLOYED (older); integrated TESTED; real delivery NOT VERIFIED | accounts, email-phase-c 32/32, email-r6 21/21 (EN+FR verify mail via shared adapter, fake transport) | Sender-domain verification + approved real-mail test |
+| A-3 | DEPLOYED (older); integrated TESTED | accounts | — |
+| A-4 | DEPLOYED (older); integrated TESTED; real delivery NOT VERIFIED | accounts, email-r6 (FR reset template) | as A-2 |
+| A-5 | DEPLOYED (older); integrated TESTED | accounts (session revocation; token supersession index `ix:`) | — |
+| A-6 | DEPLOYED (older); integrated TESTED | accounts, v2, v3 | — |
+| O-1 | DEPLOYED (older); integrated TESTED (fixture); live login NOT VERIFIED | oauth 48/48; app.js Google-only (no pending text when Google is ready) | GOOGLE_CLIENT_ID → secret (owner), credential rotation, guarded preview deploy, then live test |
+| O-2 / O-3 | DEFERRED (owner). Customer buttons REMOVED from `app.html` markup; backend kept | phase-d-ui check "buttons removed; backend hooks remain" | — |
+| O-4 | TESTED | oauth, email suites (fake transport only on local hosts) | — |
+| D-1 | TESTED (integrated) | lifecycle 23, lifecycle-draft 31, phase-e 51, v2 37, v3 46, three-fixes 16 | — |
+| D-2 | TESTED | access 14, trust 55 | — |
+| D-3 | TESTED | phase4 14 | — |
+| D-4 | TESTED | reliability 33, v3 (attachment fixture now in repo `worker/test/att.jpg`) | Retention defect, see R11 proposal |
+| D-5 | TESTED; legacy label added | phase-e F3–F3e, trust-browser 12 | — |
+| D-6 | IMPLEMENTED + TESTED (product fix: hybrid rate limit) | m4-browser shared-IP mode 157/157 on this tree; **control**: same harness against the OLD limiter = 155/157, fails "copying a signed document" with "Too many requests" → limiter was the real cause; rate-limit 13/13 (old limiter 7/13) | Preview verification after deploy |
+| D-7 | IN PROGRESS — not reproduced | Approved isolated preview write test 04:28 WAT: 1 test agreement (2 photos) on `signedchange-v2-preview` (bindings confirmed preview KV `a96987e4…`, DO `b326cdc9…`); owner PDF immediately after send and 6 more = **7/7 HTTP 200 application/pdf**, 127–830 ms, no 503 | Root cause still unknown; capture body + cf-ray if it recurs; Workers plan unreadable (403) |
+| I-1 | TESTED | i18n-coverage en 449 / fr 449 / missing 0; fr-coverage; fr-render | — |
+| T-1 | DEPLOYED (older); identity provider absent | trust | unchanged |
+| E-1 | IMPLEMENTED + INTEGRATED (shared adapter `email-adapter.js`, sender `support@signedchange.com`); NOT VERIFIED live | email, email-phase-c, email-r6 | Real mail gated by `MAIL_SEND_ENABLED`; owner sender verification + test approval; rotate Resend key first |
+| E-2 | IMPLEMENTED + INTEGRATED + TESTED locally | email-phase-c, email-r6 (invite EN/FR, owner signed/declined notices) | as E-1 |
+| AD-1 | IMPLEMENTED + INTEGRATED (`/ops` routed in index.js and preview-entry) + TESTED locally; gate closed on every deployment | ops-access 122/122, ops-integration 16/16, billing-ops 21/22 (22 = box Chrome CLI screenshot hang) | D1 + Access approval (`docs/V2_OPS_D1_ACCESS_DESIGN.md`) |
+| PR-1 | NOT STARTED (R13: pricing copy must not change yet) | `pricing.html` diff = nav "Create" href only | Owner pricing decision |
+| PAY-1 | DEFERRED | payment files diff empty (paypal-rest.js, billing/, email.js) | — |
+| REG-1 | IN PROGRESS | traceability register appended (integration section) | Inspector review |
+| ISO-1 | IMPLEMENTED + TESTED locally; NOT DEPLOYED | preview-guard+env 37/37, preview-runtime 23/23, check-preview-env OK, guarded build OK (0 forbidden refs), wrangler 4.169.1 dry-run shows only preview KV | Owner-approved preview deploy |
+| PAY-PREV-1 | IMPLEMENTED + TESTED locally; live preview still UNGUARDED | as ISO-1 (runtime guard refuses production origins, real PayPal config, test switches, missing KV) | Preview deploy |
+| CMP-1 | IMPLEMENTED + TESTED locally | compare-render 14/14 (signed record unchanged: KV body, history, verify identical); v2-acceptance 25b/25c (browser, 390 px no overflow) | Preview check |
+| PDF-ARCH-1 | NOT STARTED (architecture proposal only) | `docs/V2_PDF_ARCHIVE_AND_RETENTION_PROPOSAL.md` | Owner chooses option + approves R2 |
+| BK-EXP-1 | NOT STARTED | — | Not in the t318u scope list; still open |
+| BILL-1 | IMPLEMENTED (isolated), NOT INTEGRATED | unchanged (payment boundary) | Separate authorisation |
+| CI-1 | IMPLEMENTED locally; not run on GitHub | `npm test` → `scripts/test-all.mjs`; workflow job `local-suites` added | Commit + observe a real run |
+| R9 rate limit | IMPLEMENTED + TESTED | rate-limit 13/13; m4 retry checks (Retry-After ≤ 8 s, GET only, one retry) | — |
+| R10 legacy fingerprints | IMPLEMENTED + TESTED | phase-e F3–F3e; `integrity: legacy-unverifiable` + PDF note; cutoff `2026-12-01T00:00:00Z` | Owner confirms cutoff date |
+| R11 retention | IN PROGRESS (policy only) | proposal doc | Owner approval before code/migration |
+| R14 public copy | IMPLEMENTED | features.html "no password" fixed (EN+FR); sitemap/robots → signedchange.com | Privacy policy still says no email/password is collected — owner/legal wording needed |

@@ -1,0 +1,12 @@
+{
+  "name": "signedchange",
+  "private": true,
+  "description": "SignedChange repository root. Local test entry only; no dependencies here (worker/ holds them).",
+  "scripts": {
+    "test": "node scripts/test-all.mjs",
+    "test:fast": "node scripts/test-all.mjs --group worker,payment-local,ops,preview,site",
+    "test:browser": "node scripts/test-all.mjs --group browser",
+    "preview:build": "node preview/build-preview.mjs",
+    "preview:check": "node preview/check-preview-env.mjs"
+  }
+}

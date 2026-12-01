@@ -1,0 +1,47 @@
+# SignedChange preview guard + environment checks. Read-only: no secrets, no Cloudflare, no deploy.
+name: preview-guard
+on:
+  push:
+    branches: [Gabii2178-patch-1]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  preview-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install worker dev dependencies (esbuild, miniflare)
+        run: npm ci --no-audit --no-fund
+        working-directory: worker
+      - name: Static preview config + repo-ownership check
+        run: node preview/check-preview-env.mjs
+      - name: Preview guard and environment tests
+        run: node --test preview/test/*.test.mjs
+      - name: Guarded preview build (local artifact only, not deployed)
+        run: node preview/build-preview.mjs
+  # Added at integration (R15). Same rules: no secrets, no Cloudflare credentials, no deploy, no real email,
+  # no payment provider (PayPal hosts pinned to loopback in every suite). worker/test/live.mjs is never run.
+  # Not yet observed running on GitHub Actions: status is IMPLEMENTED until a run is seen.
+  local-suites:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install worker dev dependencies
+        run: npm ci --no-audit --no-fund
+        working-directory: worker
+      - name: Worker, payment-local, ops, preview and site suites (Miniflare, local only)
+        run: node scripts/test-all.mjs --group worker,payment-local,ops,preview,site --json .test-artifacts/test-results.json
+      - name: Browser suites (headless Chrome on the runner, local servers only)
+        run: node scripts/test-all.mjs --no-build --group browser --json .test-artifacts/browser-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: .test-artifacts/

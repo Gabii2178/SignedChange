@@ -37,3 +37,28 @@ The owner named “SignedChange Master Product and Technology Plan” and “Sig
 - Pricing page still shows the current checkout prices.
 - Preview PDF 503 from the earlier report.
 - Payment checkout remains deferred.
+
+## Integration pass (owner brief t318u, 1 Dec 2026, ~04:45 WAT) — one integrated working tree, uncommitted, not deployed
+
+Rows above are kept as the earlier self-reported record. The rows below supersede them **for the integrated tree only**.
+Counts come from one run of `node scripts/test-all.mjs` on `/workspace/sc-integration` (42/43 suites, 1335 pass / 1 fail).
+Authoritative statuses: `docs/V2_DELIVERY_LEDGER.md` §8 and `docs/V2_GAP_REGISTER.md` §6. Nothing is ACCEPTED.
+
+| Requirement | Status (integrated tree) | Evidence |
+|---|---|---|
+| Email/password, verification, reset, sessions, claim, token supersession | INTEGRATED, TESTED locally | accounts 35/35; email-r6 21/21 (EN/FR mail) |
+| Real email delivery | IMPLEMENTED + INTEGRATED (shared adapter, Resend only, gated by `MAIL_SEND_ENABLED`); NOT VERIFIED | email 12, email-phase-c 32, email-r6 21 (fake transport). Brevo transport removed from accounts.js deliberately (single adapter) |
+| Google sign-in | INTEGRATED, TESTED (fixture); live NOT VERIFIED | oauth 48/48; Google-only customer UI |
+| Apple / Microsoft | DEFERRED; buttons removed from markup | phase-d-ui |
+| Administrator / operations console | IMPLEMENTED, INTEGRATED, TESTED locally; gate closed on deployments | ops-access 122, ops-integration 16, billing-ops 21/22 |
+| Support agreement metadata (no content) | IMPLEMENTED, TESTED locally | ops-access AG1–AG8 |
+| Preview billing shows "payments disabled" | IMPLEMENTED, TESTED locally | ops-access PD1–PD2, ops-integration V4b–V4e |
+| Hybrid rate limit + Retry-After + bounded client retry | IMPLEMENTED, TESTED locally | rate-limit 13/13; m4 157/157 (normal and shared-IP) |
+| Legacy fingerprint label | IMPLEMENTED, TESTED locally | phase-e 51/51 |
+| Rendered side-by-side compare | IMPLEMENTED, TESTED locally | compare-render 14/14; v2-acceptance 33/33 |
+| PDF archive | NOT STARTED (proposal) | V2_PDF_ARCHIVE_AND_RETENTION_PROPOSAL.md |
+| Photo retention | IN PROGRESS (proposal) | same |
+| Preview isolation / PayPal containment | IMPLEMENTED, TESTED locally; NOT DEPLOYED | preview suites 37 + 23 + env check; dry-run |
+| PDF 503 on the preview | IN PROGRESS — not reproduced in 7 owner-PDF requests (approved preview write test) | integration report §7 |
+| Consolidated test command + CI | IMPLEMENTED locally; CI not observed | `npm test`, workflow `local-suites` |
+| Payment checkout / pricing copy | DEFERRED / unchanged | payment files diff empty; pricing.html nav href only |

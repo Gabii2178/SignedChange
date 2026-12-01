@@ -1,6 +1,7 @@
 # Dependencies and build output
 node_modules/
 dist/
+.test-artifacts/
 
 # Local env and Wrangler config.
 # wrangler.toml.example stays tracked; the filled-in copy does not.
@@ -21,6 +22,8 @@ id_ed25519
 credentials.json
 secrets.json
 private/
+secret/
+secrets/
 **/newcodes.json
 
 # OS junk

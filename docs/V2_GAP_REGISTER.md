@@ -322,3 +322,53 @@ Unavailable evidence also includes: Resend domain status, Google Cloud redirect 
 
 Phase A section 4 listed 15 disconnected, missing or incorrectly exposed items. Mapping: 1 → GAP-DISC-1; 2 → GAP-DISC-2; 3 → GAP-DISC-3; 4 → GAP-DISC-4; 5 and 12 → GAP-PR-1; 6 → GAP-A5-6; 7 → GAP-MISS-LIVE and GAP-A5-4; 8 → GAP-OAUTH-DEFER; 9 → GAP-CMP-1, GAP-PDF-ARCH-1, GAP-BK-EXP-1; 10 → GAP-A5-2; 11 → GAP-A5-1; 13 → GAP-SURGE-1; 14 → GAP-DISC-1 and GAP-DISC-3; 15 → GAP-UI-HDR-1. Section 7 risks R1–R8 map to GAP-A5-1, GAP-A5-2, GAP-A5-4, GAP-A5-3, GAP-R5, GAP-A5-5, GAP-A5-6 and GAP-R8.
 
+
+---
+
+## 5. SC Scout Phase A update (1 Dec 2026, ~03:35 WAT; working tree only, not committed)
+
+- **GAP-A5-2**: repo-owned preview config, checker, CI workflow and runbook now exist in a working tree (`/workspace/sc-scout`), status IMPLEMENTED + TESTED locally; still Open until committed and a guarded deploy is verified live.
+- **GAP-R8**: CI workflow drafted (`.github/workflows/preview-guard.yml`); Open until it runs on GitHub.
+- **New, GAP-ENV-1 (Medium)**: a config-driven deploy replaces dashboard vars, so the preview's plain-text `GOOGLE_CLIENT_ID` would be dropped. Owner decision: store it as a secret first (runbook step 0).
+- **New, GAP-ENV-2 (Low)**: `preview-entry.js` runtime check accepts a non-PayPal but non-loopback `PAYPAL_API`, a set `PAYPAL_CLIENT_ID`/`PAYPAL_CLIENT_SECRET`, and `SITE_ORIGIN=https://signedchange.com` (probe log `sc-scout-evidence/guard-probe.log`). The static checker now blocks these in the committed config; the runtime check could be tightened by the guard owner.
+- **New, GAP-ENV-3 (Low)**: Wrangler with `no_bundle` attached all `public/*.html` as Worker modules until `find_additional_modules: false` was set (dry-run log). Checker rule `extra-modules` prevents regression.
+
+## 6. Integration update — SC Coordinator integration pass (owner brief t318u, 1 Dec 2026, ~04:45 WAT)
+
+All earlier entries are retained unchanged above. This section only adds evidence from the one integrated working tree
+(`/workspace/sc-integration`, base `5c7b875`, uncommitted, not deployed). No gap is closed by local evidence alone: a gap whose
+fix is only local stays **Open** until it is verified on a deployed preview and reviewed by SC Inspector.
+
+### 6.1 The 13 mandatory gaps (eight-agent directive §7) — none downgraded
+
+| # | Gap | Register IDs | State after integration | Evidence | Next |
+|---|---|---|---|---|---|
+| 1 | Production PayPal SDK / live plan exposure in the current preview | GAP-A5-1 | **Open** (live preview still unguarded). Fix IMPLEMENTED + TESTED locally | preview-guard+env 37/37, preview-runtime 23/23 (runtime guard now refuses real PayPal config, production origins, test switches, missing KV); guarded build 0 forbidden refs | Owner-approved preview deploy |
+| 2 | Preview isolation depended on box-only files | GAP-A5-2 | **Open** (not deployed). Repo-owned config/checker/runbook INTEGRATED | check-preview-env OK; wrangler 4.169.1 dry-run lists only preview KV `a96987e4…` | Deploy from repo |
+| 3 | Google + Resend credentials exposed; rotation required | GAP-A5-3 | **Open** — owner action | Not touched; no values requested or recorded | Owner rotates both before any live test |
+| 4 | Real email delivery / sender domain unverified | GAP-A5-4 | **Open** | Only fake transport used (email, email-phase-c, email-r6) | Sender verification + approved test |
+| 5 | Duplicate signed-document browser failure | GAP-A5-5 | **Open (fix local)** — cause proven: per-IP doc limit | m4 shared-IP 157/157 on new limiter vs control 155/157 on old limiter (fails copy-signed with "Too many requests"); rate-limit 13/13 | Verify on preview |
+| 6 | Owner PDF 503, root cause unknown | GAP-A5-6 | **Open** — not reproduced | Approved isolated preview write test: 7/7 owner PDF 200 (incl. immediately after send, 2 photos) | Keep 503 logging; capture cf-ray + body if seen |
+| 7 | Invitation email disconnected from delivery | GAP-DISC-1 | **Open (integrated locally)** | inviteDoc → shared adapter; EN/FR; owner signed/declined notices (email-r6) | Real-mail test after #3/#4 |
+| 8 | Operations Console not integrated | GAP-DISC-2 | **Open (integrated locally, gate closed)** | `/ops` routed; ops-access 122, ops-integration 16 | D1 + Access approval (`V2_OPS_D1_ACCESS_DESIGN.md`) |
+| 9 | Preview deploy configuration / reproducible tooling incomplete | GAP-A5-2, GAP-R5 | **Open** | wrangler pinned 4.169.1 in `worker/package.json`; runbook; dry-run OK; `--predeploy` correctly refuses the dirty tree | Commit, then approved deploy; GOOGLE_CLIENT_ID → secret |
+| 10 | Real Google login not verified | GAP-MISS-LIVE | **Open** | fixture only (oauth 48/48) | After #3 and a guarded deploy |
+| 11 | Apple / Microsoft OAuth deferred | GAP-OAUTH-DEFER | **Deferred** (owner) — customer buttons removed from markup | phase-d-ui | — |
+| 12 | Side-by-side compare, immutable PDF archive, bearer-key expiry | GAP-CMP-1, GAP-PDF-ARCH-1, GAP-BK-EXP-1 | CMP-1 **Open (implemented + tested locally)**; PDF-ARCH-1 **Open (proposal only)**; BK-EXP-1 **Open (not started)** | compare-render 14/14, v2-acceptance 25b/25c; `V2_PDF_ARCHIVE_AND_RETENTION_PROPOSAL.md` | Owner choices |
+| 13 | CI and a reliable consolidated test command missing | GAP-R8 | **Open (implemented locally, never run on GitHub)** | `npm test` = `scripts/test-all.mjs` (per-suite parsing, no empty passes); workflow job `local-suites` | Commit + observe a run |
+
+### 6.2 New gaps found during integration
+
+| ID | Severity (assigned here) | Gap | Evidence | Owner / next |
+|---|---|---|---|---|
+| GAP-INT-1 | Medium | `privacy.html` and `legal.privacy` (EN/FR) still say "we do not ask for your name, email or password" and "hosted by Surge (surge.sh)"; V2 accounts collect email + password hash and Google identity | grep of site/ | Legal wording is an owner decision; not changed in this pass |
+| GAP-INT-2 | Medium | `POST /doc/accept` (owner approves a signer's counter-proposal; required before the signer can sign it) has **no caller in site/**; `sign.js` can create a counter-proposal, so in the UI such an agreement waits with no approve button | `docs.js acceptDoc` / lifecycle `accept`; tests phase-e B6d, three-fixes, trust, compare-render | Report only (R14). Add an owner "Approve this version" UI in a reviewed change |
+| GAP-INT-3 | Medium | Photo blobs keep the TTL from upload; doc body TTL resets on sign → photos can expire up to the signing delay before the signed record | `docs.js putPhotoBlob`, `DOC_TTL` | Proposal in `V2_PDF_ARCHIVE_AND_RETENTION_PROPOSAL.md`; needs approval |
+| GAP-INT-4 | Low | `billing-ops` check 22 (Chrome `--screenshot` CLI) hangs on the box (all headless modes time out); CDP-driven browser suites work | logs | Expect to pass on GitHub runner; unverified |
+| GAP-INT-5 | Low | `site/app.js` PayPal `return`/`cancel_return` use `https://signedchange-app.surge.sh` | `app.js` line 4 `SITE` | Payment code — out of scope (R13/R14); separate review |
+| GAP-INT-6 | Low | Live preview is unguarded and its assets call the production API origin | Scout live GET; this pass's preview check | Closed only by the approved guarded preview deploy |
+
+### 6.3 Updates to existing non-mandatory entries
+- **GAP-SURGE-1:** sitemap.xml and robots.txt now point at `https://signedchange.com/` (matches the live site's own sitemap, fetched 1 Dec). `CNAME` (Surge deploy config), `privacy.html` hosting statement, PayPal return URLs in `app.js`, and `email.js` defaults are **not** changed (out of scope / payment / welcome-mail). Still **Open** for those.
+- **GAP-R5:** audit done without printing values — 7 folders `/workspace/sc-v2-cfpreview-*/secret/` (≈1 MB each) hold `deploy-put.js` (old bundle; reads secrets from `env` only, no literal keys found by pattern scan), `completion.jwt` (asset-upload JWTs, **all expired**, latest exp 1 Dec 2026 02:41 WAT), `session.json` (upload session JWT + bucket list), and in `b1c47a8` a `test-links.json` (preview signing links). Only `/workspace/sc-build-tools/make-deploy.sh` references them. Cleanup plan in `V2_INTEGRATION_REPORT.md` §9. Not deleted. Still **Open**.
+- **GAP-UI-HDR-1:** Designer changes integrated; phase-d-ui 22/22. Still **Open** until preview check.

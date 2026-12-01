@@ -1,0 +1,53 @@
+// SignedChange V2 PREVIEW Worker config (repo-owned). Preview ONLY.
+// Target: Worker "signedchange-v2-preview" on workers.dev. Never the production Worker.
+// Build first: node preview/build-preview.mjs   (writes ../dist/preview/{worker.js,public/})
+// Check first: node preview/check-preview-env.mjs --predeploy
+// Deploy (only after explicit owner approval, see docs/V2_PREVIEW_DEPLOY_RUNBOOK.md):
+//   npx --yes wrangler@4.169.1 deploy --config preview/wrangler.preview.jsonc
+// Paths below are relative to this file. Secrets are NEVER written here (names only, in the runbook).
+{
+  "name": "signedchange-v2-preview",
+  "main": "../dist/preview/worker.js",
+  "no_bundle": true,
+  // Required with no_bundle: otherwise Wrangler attaches dist/preview/public/*.html as extra Worker
+  // modules (seen in a 1 Dec dry run: 38 HTML files uploaded as modules on top of the assets).
+  "find_additional_modules": false,
+  "compatibility_date": "2024-09-23",
+  "workers_dev": true,
+  "preview_urls": false,
+  // No routes, no custom domains, no zone: the preview is reachable only on its workers.dev hostname.
+  "assets": {
+    "directory": "../dist/preview/public",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+  "observability": { "enabled": false },
+  // Preview-only storage. Verified read-only on 1 Dec 2026 via the Cloudflare API:
+  // KV "signedchange-v2-preview-kv". The production KV ID is on the checker's deny list.
+  "kv_namespaces": [
+    { "binding": "PAYMENTS", "id": "a96987e4a2a74374bcd656275c16514b" }
+  ],
+  // Durable Object class lives in this Worker's own script (GiftLock), so its namespace is the
+  // preview Worker's own (live: b326cdc93f244d0684761dcc2e05c909), never production's.
+  "durable_objects": {
+    "bindings": [ { "name": "GIFT_LOCK", "class_name": "GiftLock" } ]
+  },
+  "migrations": [ { "tag": "v1", "new_sqlite_classes": ["GiftLock"] } ],
+  "vars": {
+    "ENVIRONMENT": "preview",
+    "SITE_ORIGIN": "https://signedchange-v2-preview.signedchange.workers.dev",
+    "RECEIVER_EMAIL": "preview@invalid.example",
+    "PRICE": "49.00",
+    "SUB_PRICE": "9.00",
+    "CURRENCY": "USD",
+    // Dead loopback stubs. paypal-rest.js falls back to LIVE PayPal when PAYPAL_API is unset,
+    // and preview-entry.js answers 503 unless both are set to non-PayPal values.
+    "PAYPAL_API": "http://127.0.0.1:9/",
+    "PAYPAL_VERIFY_URL": "http://127.0.0.1:9/",
+    "SUB_PLAN_ID": "PREVIEW-NOT-A-PLAN"
+  }
+  // GOOGLE_CLIENT_ID is currently a dashboard plain-text var on the preview. "vars" above replaces
+  // dashboard vars on deploy, so it must be stored as a secret first (runbook step 0) or it is dropped.
+}

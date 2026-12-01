@@ -1,6 +1,20 @@
 /* French interface pack. It does not translate agreement text, signatures, or a draft the user already wrote. */
 (function () {
   var extra = {
+  "compare.sideTitle": "Side by side",
+  "compare.section": "Section",
+  "compare.earlierN": "Earlier (version {n})",
+  "compare.currentN": "Current (version {n})",
+  "compare.sideNote": "Both columns come from stored versions. Nothing was changed.",
+  "verify.legacy": "Legacy record: created before signature fingerprints were recorded. The text and photos match their stored hashes, but the signatures cannot be cryptographically verified.",
+  "account.keyPh": "Created with your first document",
+  "list.findPh": "Title, name or status",
+  "fx.suggest": "Suggested display currency: {currency} (approximate country: {country}). This does not change the agreement currency.",
+  "fx.unknownCountry": "unknown",
+  "fx.rates": "Rates: {source}. ECB date: {date}. Approximate.",
+  "fx.ratesFallback": "Rates: {source}. ECB date: {date}. Approximate, from the last saved rate.",
+  "fx.metaStale": "The exchange rate is too old to show{date}.",
+  "fx.unavailable": "Exchange rates are unavailable. Agreement amounts stay as written.",
   "err.title": "This starting point needs a title.",
   "err.job": "This starting point needs the job or contract.",
   "err.newDate": "This starting point needs the new date.",
@@ -176,6 +190,20 @@
   if (!window.SC_MESSAGES) window.SC_MESSAGES = { en: {} };
   window.SC_MESSAGES.en = Object.assign(window.SC_MESSAGES.en || {}, extra);
   window.SC_MESSAGES.fr = {
+  "compare.sideTitle": "Côte à côte",
+  "compare.section": "Section",
+  "compare.earlierN": "Antérieure (version {n})",
+  "compare.currentN": "Actuelle (version {n})",
+  "compare.sideNote": "Les deux colonnes proviennent de versions enregistrées. Rien n’a été modifié.",
+  "verify.legacy": "Dossier ancien : créé avant l’enregistrement des empreintes de signature. Le texte et les photos correspondent à leurs empreintes enregistrées, mais les signatures ne peuvent pas être vérifiées cryptographiquement.",
+  "account.keyPh": "Créée avec votre premier document",
+  "list.findPh": "Titre, nom ou statut",
+  "fx.suggest": "Devise d’affichage suggérée : {currency} (pays approximatif : {country}). La devise de l’accord ne change pas.",
+  "fx.unknownCountry": "inconnu",
+  "fx.rates": "Taux : {source}. Date BCE : {date}. Valeur approximative.",
+  "fx.ratesFallback": "Taux : {source}. Date BCE : {date}. Valeur approximative, d’après le dernier taux enregistré.",
+  "fx.metaStale": "Le taux de change est trop ancien pour être affiché{date}.",
+  "fx.unavailable": "Les taux de change sont indisponibles. Les montants de l’accord restent tels qu’ils ont été saisis.",
   "nav.product": "Produit",
   "nav.solutions": "Solutions",
   "nav.resources": "Ressources",

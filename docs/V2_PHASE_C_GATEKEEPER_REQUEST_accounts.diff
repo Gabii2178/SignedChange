@@ -1,0 +1,64 @@
+diff --git a/worker/src/accounts.js b/worker/src/accounts.js
+index 22fc2b0..3bf9378 100644
+--- a/worker/src/accounts.js
++++ b/worker/src/accounts.js
+@@ -2,6 +2,8 @@
+ // Raw verification and reset tokens are never stored and never returned on HTTP.
+ // MAIL_TRANSPORT=fake keeps the token only in the test KV record. Leave it unset on the preview.
+ import { emailOk } from './mail.js';
++import { sendMail, mailTransport } from './email-adapter.js';
++import { renderTemplate } from './email-templates.js';
+ import { sha256hex, rand } from './docs.js';
+ 
+ const enc = new TextEncoder();
+@@ -55,12 +57,7 @@ export function fakeMailAllowed(env, req) {
+   const name = deploymentName(env);
+   return name !== 'preview' && name !== 'production' && name !== 'prod';
+ }
+-function mailMode(env, req) {
+-  if (fakeMailAllowed(env, req)) return 'fake';
+-  if (env && env.RESEND_API_KEY) return 'resend';
+-  if (env && (env.BREVO_API_KEY || env.Brevo_api_key)) return 'brevo';
+-  return 'none';
+-}
++function mailMode(env, req) { return mailTransport(env, req); }
+ function appLink(env, kind, token) {
+   const origin = String((env && env.SITE_ORIGIN) || '').replace(/\/$/, '');
+   if (!origin) return '';
+@@ -71,28 +68,14 @@ function mailText(env, kind, token) {
+   if (kind === 'verify') return 'Confirm your SignedChange email.\n\n' + (link ? 'Open this link:\n' + link + '\n\n' : '') + 'This link expires in 24 hours and works once.\n';
+   return 'Reset your SignedChange password.\n\n' + (link ? 'Open this link:\n' + link + '\n\n' : '') + 'This link expires in 1 hour and works once. Choosing a new password signs out other sessions.\n';
+ }
+-async function deliver(env, req, { to, subject, text, token, kind, acct }) {
+-  if (fakeMailAllowed(env, req)) {
+-    await env.PAYMENTS.put('mailauth:' + await sha256hex('mailauth:' + token), JSON.stringify({ to, subject, kind, acct, token, text, at: new Date().toISOString() }), { expirationTtl: 86400 });
+-    return { ok: true, transport: 'fake' };
+-  }
+-  try {
+-    if (env && env.RESEND_API_KEY) {
+-      const from = env.MAIL_FROM || 'support@signedchange.com';
+-      const r = await fetch('https://api.resend.com/emails', { method: 'POST', redirect: 'manual', headers: { Authorization: 'Bearer ' + env.RESEND_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ from, to: [to], subject, text }) });
+-      if (r.status !== 200 && r.status !== 201) { try { await r.text(); } catch { /* discard provider body */ } return { ok: false, transport: 'resend' }; }
+-      try { await r.text(); } catch { /* discard */ }
+-      return { ok: true, transport: 'resend' };
+-    }
+-    if (env && (env.BREVO_API_KEY || env.Brevo_api_key)) {
+-      const from = env.MAIL_FROM || 'support@signedchange.com';
+-      const r = await fetch(env.BREVO_API_URL || 'https://api.brevo.com/v3/smtp/email', { method: 'POST', redirect: 'manual', headers: { 'api-key': env.BREVO_API_KEY || env.Brevo_api_key, 'Content-Type': 'application/json' }, body: JSON.stringify({ sender: { name: 'SignedChange', email: from }, to: [{ email: to }], subject, textContent: text }) });
+-      if (r.status !== 201 && r.status !== 200) { try { await r.text(); } catch { /* discard provider body */ } return { ok: false, transport: 'brevo' }; }
+-      try { await r.text(); } catch { /* discard */ }
+-      return { ok: true, transport: 'brevo' };
+-    }
+-  } catch { return { ok: false, transport: env && env.RESEND_API_KEY ? 'resend' : 'brevo' }; }
+-  return { ok: false, transport: 'none' };
++async function deliver(env, req, { to, token, kind, acct }) {
++  const id = kind === 'verify' ? 'account.verify' : 'account.reset';
++  const r = renderTemplate(id, { token }, env);
++  if (!r.ok) return { ok: false, transport: 'none', error: r.error };
++  return sendMail(env, { to, subject: r.subject, html: r.html, text: r.text, kind: id,
++    idempotencyKey: id + ':' + await sha256hex(id + ':' + token),
++    fakeKey: 'mailauth:' + await sha256hex('mailauth:' + token),
++    fakeRecord: { kind, acct, token, text: r.text } }, { req });
+ }
+ function publicMail(mode, noneMessage, readyMessage) {
+   if (mode === 'fake') return { ok: true, delivery: 'fake', emailed: false, message: 'A test mail service recorded the message. That is not proof the email arrived.' };
