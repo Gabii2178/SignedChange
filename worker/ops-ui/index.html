@@ -3,29 +3,36 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
 <title>SignedChange operations</title>
-<link rel="stylesheet" href="ops.css">
+<link rel="stylesheet" href="/ops/ops.css">
 </head>
 <body>
 <header>
-  <div><strong>SignedChange operations</strong><p>Read-only billing records</p></div>
+  <div><strong>SignedChange operations</strong><p>Restricted. Every view is recorded in the audit trail.</p></div>
   <span id="role"></span>
+  <button type="button" id="signout">Sign out</button>
 </header>
 <nav aria-label="Sections">
-  <button type="button" data-view="overview" aria-current="true">Overview</button>
-  <button type="button" data-view="payments">Payments</button>
-  <button type="button" data-view="subscriptions">Subscriptions</button>
-  <button type="button" data-view="refunds">Refunds</button>
-  <button type="button" data-view="receipts">Receipts</button>
-  <button type="button" data-view="reconciliation">Reconciliation</button>
-  <button type="button" data-view="audit">Audit</button>
-  <button type="button" data-view="health">Health</button>
+  <button type="button" data-view="overview" data-perm="ops.overview.read" aria-current="true">Overview</button>
+  <button type="button" data-view="payments" data-perm="billing.list.read" hidden>Payments</button>
+  <button type="button" data-view="subscriptions" data-perm="billing.list.read" hidden>Subscriptions</button>
+  <button type="button" data-view="refunds" data-perm="billing.list.read" hidden>Refunds</button>
+  <button type="button" data-view="account" data-perm="billing.account.lookup" hidden>Account lookup</button>
+  <button type="button" data-view="agreement" data-perm="agreement.meta.read" hidden>Agreement status</button>
+  <button type="button" data-view="receipts" data-perm="billing.pipeline.read" hidden>Receipts</button>
+  <button type="button" data-view="reconciliation" data-perm="billing.pipeline.read" hidden>Reconciliation</button>
+  <button type="button" data-view="audit" data-perm="billing.audit.read" hidden>Entitlement audit</button>
+  <button type="button" data-view="opsaudit" data-perm="ops.audit.read" hidden>Console audit</button>
+  <button type="button" data-view="staff" data-perm="staff.read" hidden>Staff</button>
+  <button type="button" data-view="health" data-perm="ops.health.read">Health</button>
 </nav>
 <main>
   <p id="error" class="error" hidden></p>
   <p id="loading">Loading records…</p>
   <section id="view"></section>
 </main>
-<script src="ops.js"></script>
+<script src="/ops/ops.js"></script>
 </body>
 </html>

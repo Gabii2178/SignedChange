@@ -13,6 +13,7 @@ const bundled = await esbuild.build({
       export { handleOps } from './src/ops/handler.js';
       export { customerIsStaff } from './src/ops/auth.js';
       export { applyMigration } from './src/billing/d1-repo.js';
+      export { applyOpsSchema } from './src/ops/schema.js';
     `,
     resolveDir: new URL('..', import.meta.url).pathname,
     sourcefile: 'ops-entry.js',
@@ -26,7 +27,7 @@ const bundled = await esbuild.build({
 });
 const bundleFile = join(mkdtempSync(join(tmpdir(), 'sc-ops-bundle-')), 'api.mjs');
 writeFileSync(bundleFile, bundled.outputFiles[0].text);
-const { handleOps, customerIsStaff, applyMigration } = await import(pathToFileURL(bundleFile).href);
+const { handleOps, customerIsStaff, applyMigration, applyOpsSchema } = await import(pathToFileURL(bundleFile).href);
 
 const sql = readdirSync(new URL('../migrations/', import.meta.url)).filter(name => name.endsWith('.sql')).sort().map(name => readFileSync(new URL('../migrations/' + name, import.meta.url), 'utf8')).join('\n');
 const env = { OPS_STAFF_FIXTURES: 'test-only' };
@@ -40,9 +41,18 @@ async function database(dir) {
   return { mf, db };
 }
 
+// Phase F: staff identity is an email resolved against ops_staff; legacy fixture tokens map to staff rows.
+const STAFF = { 'Staff fixture-viewer': 'viewer@staff.test', 'Staff fixture-investigator': 'agent@staff.test', 'Staff fixture-operator': 'ops@staff.test' };
+const opsMf = new Miniflare({ modules: true, script: 'export default { async fetch() { return new Response("ok") } }', d1Databases: { OPS_DB: 'ops' }, d1Persist: mkdtempSync(join(tmpdir(), 'sc-ops-staff-')) });
+const opsDb = await opsMf.getD1Database('OPS_DB');
+await applyOpsSchema(opsDb);
+for (const [id, email, role] of [['st-v', 'viewer@staff.test', 'support_viewer'], ['st-a', 'agent@staff.test', 'support_agent'], ['st-o', 'ops@staff.test', 'ops_admin']]) {
+  await opsDb.prepare("INSERT INTO ops_staff (id, email, role, active, sessions_valid_after, created_at, updated_at) VALUES (?, ?, ?, 1, 0, '2026-01-01', '2026-01-01')").bind(id, email, role).run();
+}
+const staffHeaders = token => (STAFF[token] ? { 'X-Ops-Fixture-Identity': STAFF[token] } : token ? { Authorization: token } : {});
 async function call(db, path, token, method = 'GET') {
-  const headers = token ? { Authorization: token } : {};
-  const response = await handleOps(new Request('http://ops.local' + path, { method, headers }), env, db);
+  const headers = staffHeaders(token);
+  const response = await handleOps(new Request('http://ops.local' + path, { method, headers }), env, db, { opsDb });
   return { status: response.status, body: await response.json() };
 }
 
@@ -82,18 +92,18 @@ await db.prepare(`INSERT INTO entitlement_history (account_id, source, source_id
 await db.prepare(`INSERT INTO outbox (idempotency_key, event_type, provider, provider_payment_id, payload_json, created_at) VALUES ('period:evt-ok','subscription.period','fake','pay-1','{}','2026-01-01T00:00:00.000Z')`).run();
 
 const anon = await call(db, '/ops/overview');
-t('1 unauthorized users cannot access', anon.status === 401);
-t('2 a customer account is never staff', customerIsStaff({ id: 'acct-1', key: 'secret' }) === false && (await call(db, '/ops/overview', 'Bearer acct-1.secret-key-value')).status === 401);
-for (const [token, role] of [['fixture-viewer', 'viewer'], ['fixture-investigator', 'investigator'], ['fixture-operator', 'operator']]) {
+t('1 unauthorized users cannot access (generic 404)', anon.status === 404);
+t('2 a customer account is never staff', customerIsStaff({ id: 'acct-1', key: 'secret' }) === false && (await call(db, '/ops/overview', 'Bearer acct-1.secret-key-value')).status === 404);
+for (const [token, role] of [['fixture-viewer', 'support_viewer'], ['fixture-investigator', 'support_agent'], ['fixture-operator', 'ops_admin']]) {
   const read = await call(db, '/ops/overview', 'Staff ' + token);
   const write = await call(db, '/ops/overview', 'Staff ' + token, 'POST');
-  const index = role === 'viewer' ? 3 : role === 'investigator' ? 4 : 5;
+  const index = role === 'support_viewer' ? 3 : role === 'support_agent' ? 4 : 5;
   t(index + ' ' + role + ' is read-only', read.status === 200 && read.body.role === role && write.status === 405);
 }
-const found = await call(db, '/ops/account?id=acct-1', 'Staff fixture-investigator');
+const found = await call(db, '/ops/account?id=acct-1&reason=' + encodeURIComponent('Support ticket 42 billing check'), 'Staff fixture-investigator');
 t('6 account search returns that account’s payments', found.status === 200 && found.body.payments.map(row => row.providerPaymentId).sort().join() === 'pay-1,pay-2');
-const page = await call(db, '/ops/payments?limit=2&offset=0', 'Staff fixture-viewer');
-const page2 = await call(db, '/ops/payments?limit=2&offset=2', 'Staff fixture-viewer');
+const page = await call(db, '/ops/payments?limit=2&offset=0', 'Staff fixture-investigator');
+const page2 = await call(db, '/ops/payments?limit=2&offset=2', 'Staff fixture-investigator');
 t('7 payment pages return two rows then the remainder', page.body.payments.length === 2 && page2.body.payments.length === 1 && page.body.payments[0].amount === '5.00');
 const subs = await call(db, '/ops/subscriptions?limit=20&offset=0', 'Staff fixture-investigator');
 t('8 subscription history includes the monthly period and failed renewal', subs.body.subscriptions.length === 2 && subs.body.periods.some(row => row.event_id === 'period-m') && subs.body.activity.some(row => row.activity === 'renewal-failed'));
@@ -102,23 +112,23 @@ const money = await call(db, '/ops/refunds?limit=20&offset=0', 'Staff fixture-in
 t('10 refunds show accepted and unaccepted rows and the reversal', money.body.refunds.some(row => row.provider_refund_id === 'rf-1' && row.accepted === true) && money.body.refunds.some(row => row.provider_refund_id === 'rf-no' && row.accepted === false) && money.body.reversals.some(row => row.provider_reversal_id === 'rv-1'));
 t('11 chargebacks and disputes are separate lists', money.body.chargebacks.some(row => row.provider_chargeback_id === 'cb-1') && money.body.disputes.some(row => row.provider_dispute_id === 'case-a') && !JSON.stringify(money.body.chargebacks).includes('case-a'));
 t('12 dispute cases keep their own events', money.body.disputes.find(row => row.provider_dispute_id === 'case-a').status === 'open' && money.body.disputeEvents.filter(row => row.provider_dispute_id === 'case-b').length === 2);
-const hooks = await call(db, '/ops/receipts?limit=20&offset=0', 'Staff fixture-investigator');
+const hooks = await call(db, '/ops/receipts?limit=20&offset=0', 'Staff fixture-operator');
 t('13 receipts show processing stage and attempt', hooks.body.receipts.find(row => row.event_id === 'evt-stuck').stage === 'claimed' && hooks.body.receipts.find(row => row.event_id === 'evt-ok').attempt_id === 'attempt-b');
 t('14 webhook payload material is not in the response', !JSON.stringify(hooks.body).includes('whsec-do-not-show') && !JSON.stringify(hooks.body).includes('payload'));
-const notes = await call(db, '/ops/reconciliation?limit=20&offset=0', 'Staff fixture-investigator');
+const notes = await call(db, '/ops/reconciliation?limit=20&offset=0', 'Staff fixture-operator');
 t('15 reconciliation notices show the payment and severity', notes.body.notices.some(row => row.provider_payment_id === 'pay-3' && row.linkage_error === 'account-mismatch' && row.severity === 'high' && row.resolved === false));
-const log = await call(db, '/ops/audit?limit=20&offset=0', 'Staff fixture-investigator');
+const log = await call(db, '/ops/audit?limit=20&offset=0', 'Staff fixture-operator');
 t('16 audit shows the recorded grant', log.body.audit.some(row => row.action === 'grant' && row.event_id === 'evt-ok' && row.account_id === 'acct-1'));
 const summary = await call(db, '/ops/overview', 'Staff fixture-viewer');
 const rawCount = await db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents),0) AS amount FROM payments').first();
 t('17 overview figures match the payment rows', summary.body.payments === rawCount.n && summary.body.paymentTotal === '59.00' && summary.body.openDisputes === 1 && summary.body.historicalLifetime === 1 && summary.body.stuckReceipts === 1);
 const empty = await database(mkdtempSync(join(tmpdir(), 'sc-ops-empty-')));
 const emptyView = await call(empty.db, '/ops/overview', 'Staff fixture-viewer');
-const emptyList = await call(empty.db, '/ops/payments?limit=20&offset=0', 'Staff fixture-viewer');
+const emptyList = await call(empty.db, '/ops/payments?limit=20&offset=0', 'Staff fixture-investigator');
 t('18 an empty database returns zero figures and an empty list', emptyView.status === 200 && emptyView.body.payments === 0 && emptyList.body.payments.length === 0);
 await empty.mf.dispose();
 const broken = { prepare() { throw new Error('sqlite secret failure'); } };
-const failed = await handleOps(new Request('http://ops.local/ops/overview', { headers: { Authorization: 'Staff fixture-viewer' } }), env, broken);
+const failed = await handleOps(new Request('http://ops.local/ops/overview', { headers: staffHeaders('Staff fixture-viewer') }), env, broken, { opsDb });
 const failedBody = await failed.json();
 t('19 a database failure is a safe error', failed.status === 503 && failedBody.error === 'Billing records are unavailable.' && !JSON.stringify(failedBody).includes('secret'));
 const before = await db.prepare('SELECT COUNT(*) AS n FROM payments').first();
@@ -126,7 +136,7 @@ await call(db, '/ops/payments?limit=20&offset=0', 'Staff fixture-operator');
 await call(db, '/ops/refunds?limit=20&offset=0', 'Staff fixture-operator', 'POST');
 const after = await db.prepare('SELECT COUNT(*) AS n FROM payments').first();
 t('20 console requests do not change payment rows', before.n === after.n && before.n === 3);
-const tooBig = await call(db, '/ops/payments?limit=51&offset=0', 'Staff fixture-viewer');
+const tooBig = await call(db, '/ops/payments?limit=51&offset=0', 'Staff fixture-investigator');
 t('21 limits above 50 are rejected and a short page is bounded', tooBig.status === 400 && page.body.payments.length === 2 && page.body.limit === 2);
 
 let browser = false;
@@ -134,13 +144,13 @@ let browserNote = 'browser-not-run';
 try {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
-    if (url.pathname.startsWith('/ops/')) {
-      const result = await handleOps(new Request('http://ops.local' + url.pathname + url.search, { headers: { Authorization: 'Staff fixture-viewer' } }), env, db);
+    if (url.pathname.startsWith('/ops/') && !['/ops/', '/ops/index.html', '/ops/ops.css', '/ops/ops.js'].includes(url.pathname)) {
+      const result = await handleOps(new Request('http://ops.local' + url.pathname + url.search, { headers: staffHeaders('Staff fixture-operator') }), env, db, { opsDb });
       response.writeHead(result.status, { 'Content-Type': 'application/json' });
       response.end(await result.text());
       return;
     }
-    const file = url.pathname === '/' ? '/index.html' : url.pathname;
+    const file = url.pathname === '/' || url.pathname === '/ops/' ? '/index.html' : url.pathname.replace(/^\/ops/, '');
     if (!['/index.html', '/ops.css', '/ops.js'].includes(file)) {
       response.writeHead(404);
       response.end();
@@ -162,7 +172,7 @@ try {
         '--virtual-time-budget=8000',
         '--timeout=15000',
         `--screenshot=/opt/cursor/artifacts/${name}`,
-        `http://127.0.0.1:${port}/?staff=fixture-viewer`,
+        `http://127.0.0.1:${port}/ops/`,
       ], { stdio: 'ignore' });
       const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('chrome timed out')); }, 20000);
       child.on('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error('chrome ' + code)); });
@@ -180,6 +190,6 @@ try {
 t('22 desktop and mobile screenshots were captured (' + browserNote + ')', browser);
 
 await openedClose();
-async function openedClose() { await opened.mf.dispose(); }
+async function openedClose() { await opened.mf.dispose(); await opsMf.dispose(); }
 console.log(results.filter(Boolean).length + '/' + results.length);
 if (results.some(ok => !ok)) process.exit(1);

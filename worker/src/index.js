@@ -5,6 +5,7 @@ import * as Oauth from './oauth.js';
 import * as FX from './fx.js';
 import * as IDV from './identity.js';
 import * as PP from './paypal-rest.js';
+import { routeOps } from './ops/handler.js';
 const enc = new TextEncoder();
 const hits = new Map(); // per-isolate rate limiter: ip -> {n, t}
 
@@ -15,6 +16,27 @@ function rateLimited(ip, limit = 20, windowMs = 60000) {
   h.n++;
   if (hits.size > 5000) hits.clear();
   return h.n > limit;
+}
+// Peek at a bucket without counting this request (used before an auth lookup).
+function overLimit(key, limit, windowMs = 60000) {
+  const h = hits.get(key);
+  return !!h && Date.now() - h.t <= windowMs && h.n >= limit;
+}
+// Seconds until a bucket's window resets (for Retry-After). At least 1.
+function retryAfter(key, windowMs = 60000) {
+  const h = hits.get(key);
+  return Math.max(1, Math.ceil(((h ? h.t : Date.now()) + windowMs - Date.now()) / 1000));
+}
+// R9 hybrid rate limit for /doc/* and /account/* (GAP-A5-5 / D-6).
+//  - Every request counts toward a per-IP ceiling (DOC_LIMITS.ipCeiling) before any lookup.
+//  - Requests with no valid credential keep the original per-IP limit (60/min, bucket "d:").
+//  - A request carrying a Bearer credential that fails to authenticate counts as anonymous and
+//    as an auth failure; after 8 failures/min the IP is refused before any further KV lookup.
+//  - Authenticated requests count per account (bucket "da:<account id>"), so one busy account,
+//    or several accounts behind one shared IP, no longer exhaust each other's document list.
+export const DOC_LIMITS = Object.freeze({ anonPerIp: 60, authPerAccount: 120, ipCeiling: 300, authFailPerIp: 8 });
+function tooMany(h, key) {
+  return new Response(JSON.stringify({ ok: false, error: 'Too many requests, wait a minute.' }), { status: 429, headers: { ...h, 'Retry-After': String(retryAfter(key)) } });
 }
 
 function cors(env, req) {
@@ -192,6 +214,14 @@ export default {
     const ip = req.headers.get('CF-Connecting-IP') || 'local';
     const h = cors(env, req);
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: h });
+    // Operations Console (R7): preview only. routeOps returns null unless every gate condition
+    // holds (OPS_CONSOLE=preview-enabled, ENVIRONMENT=preview, allow-listed non-production host,
+    // Cloudflare Access config, OPS_DB binding, no fixtures), so on production and on any
+    // misconfigured deployment /ops/* falls through to the normal unknown-route answer below.
+    if (url.pathname === '/ops' || url.pathname.startsWith('/ops/')) {
+      const ops = await routeOps(req, env);
+      if (ops) return ops;
+    }
     if (url.pathname === '/ipn' && req.method === 'POST') return handleIpn(req, env);
     if (url.pathname === '/paypal-webhook' && req.method === 'POST') return PP.webhook(req, env);
     if (url.pathname === '/redeem' && req.method === 'POST') {
@@ -201,7 +231,16 @@ export default {
     const ipHash = (await sha256hex('ip:' + ip)).slice(0, 24);
     const P = url.pathname;
     if (P.startsWith('/doc/') || P.startsWith('/account/')) {
-      if (rateLimited('d:' + ip, 60)) return json({ ok: false, error: 'Too many requests, wait a minute.' }, 429, h);
+      if (rateLimited('dip:' + ip, DOC_LIMITS.ipCeiling)) return tooMany(h, 'dip:' + ip);
+      const hasBearer = (req.headers.get('Authorization') || '').startsWith('Bearer ');
+      let principal = null;
+      if (hasBearer) {
+        if (overLimit('af:' + ip, DOC_LIMITS.authFailPerIp)) return tooMany(h, 'af:' + ip);
+        principal = (await Accounts.readSession(env, req)) || await D.auth(req, env);
+        if (!principal) rateLimited('af:' + ip, DOC_LIMITS.authFailPerIp);
+      }
+      if (principal && principal.id) { if (rateLimited('da:' + principal.id, DOC_LIMITS.authPerAccount)) return tooMany(h, 'da:' + principal.id); }
+      else if (rateLimited('d:' + ip, DOC_LIMITS.anonPerIp)) return tooMany(h, 'd:' + ip);
       if (P === '/account/new' && req.method === 'POST') return D.newAccount(env, ipHash, h);
       if (P === '/account/identity/provider' && req.method === 'POST') return IDV.providerResult(req, env, h);
       if (P === '/doc/get' && req.method === 'GET') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.getForSigning(url, env, h); }
@@ -220,8 +259,8 @@ export default {
       if (P === '/account/verify' && req.method === 'POST') { if (rateLimited('ver:' + ip, 8)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return Accounts.verify(req, env, h); }
       if (P === '/account/oauth/providers' && req.method === 'GET') return Oauth.providers(req, env, h);
       { const om = /^\/account\/oauth\/(google|apple|microsoft)\/(start|callback)$/.exec(P); if (om) { if (rateLimited('oauth:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); const oauthSession = (await Accounts.readSession(env, req)) || await D.auth(req, env); return om[2] === 'start' ? Oauth.start(req, env, h, om[1], oauthSession) : Oauth.callback(req, env, h, om[1], oauthSession); } }
-      const session = await Accounts.readSession(env, req);
-      const acct = session || await D.auth(req, env);
+      // Same lookup as before (session, then bearer key), done once above for the rate limit.
+      const acct = principal;
       if (!acct) {
         if ((req.headers.get('Authorization') || '').startsWith('Bearer ') && D.noteAuthFailure(ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h);
         return json({ ok: false, error: 'auth' }, 401, h);

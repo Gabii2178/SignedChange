@@ -42,10 +42,13 @@ const again = await J(await req('/account/register', { method: 'POST', body: JSO
 t('1 a repeat registration looks the same', again.ok === true && again.emailed === false && again.delivery === reg.delivery);
 const early = await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'owner@example.com', password: 'correct horse battery' }) }));
 t('2 login before confirmation does not open a session', early.ok === false && early.error === 'email-unverified' && !early.session);
+const resentToken = await tokenFor('verify', 'owner@example.com');
+const staleVerify = await req('/account/verify', { method: 'POST', body: JSON.stringify({ token }) });
+t('2 unverified login resends confirmation and retires the previous link', early.error === 'email-unverified' && resentToken.length > 20 && resentToken !== token && staleVerify.status === 400);
 const badVerify = await req('/account/verify', { method: 'POST', body: JSON.stringify({ token: 'not-a-code' }) });
 t('2 a bad confirmation code is rejected (' + badVerify.status + ')', badVerify.status === 400);
-const verified = await J(await req('/account/verify', { method: 'POST', body: JSON.stringify({ token }) }));
-const replay = await req('/account/verify', { method: 'POST', body: JSON.stringify({ token }) });
+const verified = await J(await req('/account/verify', { method: 'POST', body: JSON.stringify({ token: resentToken }) }));
+const replay = await req('/account/verify', { method: 'POST', body: JSON.stringify({ token: resentToken }) });
 t('2 confirmation works once (' + replay.status + ')', verified.ok === true && replay.status === 400);
 const wrong = await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'owner@example.com', password: 'wrong password xx' }) }));
 const missing = await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'nobody@example.com', password: 'wrong password xx' }) }));
@@ -133,6 +136,56 @@ const resetReplay = await req('/account/reset', { method: 'POST', body: JSON.str
 const oldPassword = await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'owner@example.com', password: 'a brand new password' }) }));
 const newPassword = await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'owner@example.com', password: 'yet another password' }) }));
 t('12 a reset link works once and the previous password stops', resetOk.ok === true && resetReplay.status === 400 && oldPassword.ok === false && newPassword.ok === true);
+
+async function pbkdf2(password, saltB64) {
+  const salt = Uint8Array.from(atob(saltB64), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 100000 }, key, 256);
+  return btoa(String.fromCharCode(...new Uint8Array(bits)));
+}
+
+const shortPw = await req('/account/register', { method: 'POST', body: JSON.stringify({ email: 'shortpw@example.com', password: 'short' }) });
+const shortBody = await shortPw.json();
+t('14 a password shorter than 10 characters is rejected', shortPw.status === 400 && shortBody.ok === false && !(await kv.get('em:' + await sha256hex('email-v1:shortpw@example.com'))));
+
+const caseReg = await J(await req('/account/register', { method: 'POST', body: JSON.stringify({ email: 'Case.Mix@Example.COM', password: 'correct horse battery' }) }));
+const caseToken = await tokenFor('verify', 'case.mix@example.com');
+t('14 confirmation tokens are 32-byte secrets', caseReg.ok === true && caseToken.length >= 43);
+const caseVerify = await J(await req('/account/verify', { method: 'POST', body: JSON.stringify({ token: caseToken }) }));
+const caseLogin = await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'CASE.MIX@EXAMPLE.COM', password: 'correct horse battery' }) }));
+const caseMe = await J(await req('/account/me', { headers: S(caseLogin.session) }));
+const caseId = await kv.get('em:' + await sha256hex('email-v1:case.mix@example.com'));
+const caseAcct = JSON.parse(await kv.get('acct:' + caseId));
+const caseSalt = Uint8Array.from(atob(caseAcct.salt), c => c.charCodeAt(0));
+const caseHash = Uint8Array.from(atob(caseAcct.ph), c => c.charCodeAt(0));
+t('14 registration stores a lower-case email and login is case-insensitive', caseVerify.ok === true && caseLogin.ok === true && caseMe.email === 'case.mix@example.com' && caseMe.emailVerified === true);
+t('14 stored password is PBKDF2-SHA-256, 100000 iterations, 16-byte salt, 32-byte hash', caseSalt.length === 16 && caseHash.length === 32 && await pbkdf2('correct horse battery', caseAcct.salt) === caseAcct.ph && await pbkdf2('wrong password xx', caseAcct.salt) !== caseAcct.ph);
+
+const firstForgot = await J(await req('/account/forgot', { method: 'POST', body: JSON.stringify({ email: 'CASE.MIX@EXAMPLE.COM' }) }));
+const firstReset = await tokenFor('reset', 'case.mix@example.com');
+const secondForgot = await J(await req('/account/forgot', { method: 'POST', body: JSON.stringify({ email: 'case.mix@example.com' }) }));
+const secondReset = await tokenFor('reset', 'case.mix@example.com');
+const staleResetUse = await req('/account/reset', { method: 'POST', body: JSON.stringify({ token: firstReset, password: 'replaced password' }) });
+const liveResetUse = await J(await req('/account/reset', { method: 'POST', body: JSON.stringify({ token: secondReset, password: 'replaced password' }) }));
+const afterResetLogin = await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'case.mix@example.com', password: 'replaced password' }) }));
+t('14 a new reset link retires the previous one', firstForgot.ok === true && secondForgot.ok === true && firstReset !== secondReset && staleResetUse.status === 400 && liveResetUse.ok === true && afterResetLogin.ok === true);
+
+const sessA = afterResetLogin;
+const sessB = await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'case.mix@example.com', password: 'replaced password' }) }));
+const listed = await J(await req('/account/sessions', { headers: S(sessB.session) }));
+const otherSess = (listed.sessions || []).find(s => !s.current);
+const revokeOther = await req('/account/session/revoke', { method: 'POST', headers: S(sessB.session), body: JSON.stringify({ id: otherSess && otherSess.id }) });
+const aAfter = await req('/account/me', { headers: S(sessA.session) });
+const bAfter = await req('/account/me', { headers: S(sessB.session) });
+t('14 revoking another session leaves this one signed in', listed.sessions.length === 2 && revokeOther.status === 200 && aAfter.status === 401 && bAfter.status === 200);
+
+const limIp = '198.51.100.77';
+let limited;
+for (let i = 0; i < 9; i++) limited = await req('/account/login', { ip: limIp, method: 'POST', body: JSON.stringify({ email: 'nobody-rate@example.com', password: 'wrong password xx' }) });
+t('15 login is rate limited after eight attempts from one address', limited.status === 429);
+
+const noResend = await req('/account/resend', { method: 'POST', headers: S(sessB.session), body: JSON.stringify({ email: 'case.mix@example.com' }) });
+t('15 there is no dedicated resend route; resend is the unverified login path', noResend.status === 404);
 
 const off = await mf.dispatchFetch('https://signedchange.com/account/register', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: O }, body: JSON.stringify({ email: 'offhost@example.com', password: 'correct horse battery' }) });
 const offBody = await off.json();

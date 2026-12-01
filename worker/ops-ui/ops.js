@@ -1,94 +1,116 @@
-const token = new URLSearchParams(location.search).get('staff') || '';
+// Operations Console UI. Hiding a button is convenience only: every endpoint
+// is authorised on the server. No credentials are kept in the URL or storage;
+// identity comes from the Cloudflare Access session on this origin.
 const view = document.querySelector('#view');
 const error = document.querySelector('#error');
 const loading = document.querySelector('#loading');
-const role = document.querySelector('#role');
+const roleLabel = document.querySelector('#role');
 
-async function load(path) {
+const esc = value => String(value ?? '').replace(/[&<>"'`=]/g, ch => '&#' + ch.charCodeAt(0) + ';');
+
+async function request(path, options = {}) {
   error.hidden = true;
   loading.hidden = false;
-  view.innerHTML = '';
-  const response = await fetch(path, { headers: { Authorization: 'Staff ' + token } });
-  const body = await response.json();
+  let response, body = {};
+  try {
+    response = await fetch(path, { credentials: 'same-origin', ...options });
+    body = await response.json();
+  } catch {
+    response = { ok: false };
+  }
   loading.hidden = true;
   if (!response.ok) {
     error.hidden = false;
-    error.textContent = body.error || 'Billing records are unavailable.';
+    error.textContent = body.error || 'Records are unavailable.';
     return null;
   }
-  role.textContent = body.role || '';
+  if (body.role) roleLabel.textContent = body.role;
   return body;
 }
 
+const load = path => { view.textContent = ''; return request(path); };
+const post = (path, payload) => request(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Ops-Request': '1' }, body: JSON.stringify(payload || {}) });
+
 function table(headers, rows) {
-  if (!rows.length) return '<p class="empty">No records.</p>';
-  const head = headers.map(header => '<th>' + header[0] + '</th>').join('');
-  const body = rows.map(row => '<tr>' + headers.map(header => '<td>' + (row[header[1]] ?? '') + '</td>').join('') + '</tr>').join('');
+  if (!rows || !rows.length) return '<p class="empty">No records.</p>';
+  const head = headers.map(h => '<th>' + esc(h[0]) + '</th>').join('');
+  const body = rows.map(row => '<tr>' + headers.map(h => '<td>' + esc(row[h[1]]) + '</td>').join('') + '</tr>').join('');
   return '<table><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table>';
 }
 
 function cards(items) {
-  return '<div class="cards">' + items.map(item => '<article class="card"><span>' + item[0] + '</span><strong>' + item[1] + '</strong></article>').join('') + '</div>';
+  return '<div class="cards">' + items.map(i => '<article class="card"><span>' + esc(i[0]) + '</span><strong>' + esc(i[1]) + '</strong></article>').join('') + '</div>';
 }
+
+const panel = (title, html) => '<div class="panel"><h2>' + esc(title) + '</h2>' + html + '</div>';
+// R7: on the preview the server answers billing routes with paymentsDisabled; show only that notice.
+const disabled = (title, d) => panel(title, '<p class="empty" id="payments-disabled">' + esc(d.message || 'Payments are disabled in this preview.') + '</p>');
+const list = (path, title, cols, key) => async () => { const d = await load(path); if (d) view.innerHTML = d.paymentsDisabled ? disabled(title, d) : panel(title, table(cols, d[key])); };
 
 const screens = {
   async overview() {
-    const data = await load('/ops/overview');
-    if (!data) return;
-    view.innerHTML = cards([
-      ['Payments', data.payments],
-      ['Payment total', data.paymentTotal],
-      ['Refunded', data.refundedTotal],
-      ['Monthly', data.monthlySubscriptions],
-      ['Yearly', data.yearlySubscriptions],
-      ['Historical Lifetime', data.historicalLifetime],
-      ['Open disputes', data.openDisputes],
-      ['Notices', data.reconciliationNotices],
-      ['Stuck receipts', data.stuckReceipts],
-    ]);
+    const d = await load('/ops/overview');
+    if (!d) return;
+    if (d.paymentsDisabled) { view.innerHTML = disabled('Overview', d); return; }
+    view.innerHTML = cards([['Payments', d.payments], ['Payment total', d.paymentTotal], ['Refunded', d.refundedTotal], ['Monthly', d.monthlySubscriptions],
+      ['Yearly', d.yearlySubscriptions], ['Historical Lifetime', d.historicalLifetime], ['Open disputes', d.openDisputes], ['Notices', d.reconciliationNotices], ['Stuck receipts', d.stuckReceipts]]);
   },
-  async payments() {
-    const data = await load('/ops/payments?limit=20&offset=0');
-    if (!data) return;
-    view.innerHTML = '<div class="panel"><h2>Payments</h2>' + table([['Payment', 'providerPaymentId'], ['Account', 'accountId'], ['Amount', 'amount'], ['Status', 'status'], ['When', 'createdAt']], data.payments) + '</div>';
+  payments: list('/ops/payments?limit=20&offset=0', 'Payments', [['Payment', 'providerPaymentId'], ['Account', 'accountId'], ['Amount', 'amount'], ['Status', 'status'], ['When', 'createdAt']], 'payments'),
+  subscriptions: list('/ops/subscriptions?limit=20&offset=0', 'Subscriptions', [['Subscription', 'subscriptionId'], ['Offer', 'offerCode'], ['Status', 'status'], ['Paid through', 'paidThrough']], 'subscriptions'),
+  refunds: list('/ops/refunds?limit=20&offset=0', 'Refunds and disputes', [['Refund', 'provider_refund_id'], ['Amount', 'amount'], ['Accepted', 'accepted']], 'refunds'),
+  receipts: list('/ops/receipts?limit=20&offset=0', 'Receipts', [['Event', 'event_id'], ['State', 'state'], ['Stage', 'stage'], ['Attempt', 'attempt_id']], 'receipts'),
+  reconciliation: list('/ops/reconciliation?limit=20&offset=0', 'Reconciliation', [['Payment', 'provider_payment_id'], ['Notice', 'linkage_error'], ['Severity', 'severity']], 'notices'),
+  audit: list('/ops/audit?limit=20&offset=0', 'Entitlement audit', [['Action', 'action'], ['Account', 'account_id'], ['Event', 'event_id'], ['When', 'at']], 'audit'),
+  opsaudit: list('/ops/ops-audit?limit=50&offset=0', 'Console audit', [['When', 'at'], ['Who', 'actor_id'], ['Role', 'actor_role'], ['Action', 'action'], ['Target', 'target_id'], ['Reason', 'reason'], ['Outcome', 'outcome']], 'audit'),
+  staff: list('/ops/staff', 'Staff', [['Id', 'id'], ['Email', 'email'], ['Role', 'role'], ['Active', 'active']], 'staff'),
+  async account() {
+    view.innerHTML = panel('Account lookup', '<form id="lookup"><label>Account id <input name="id" required maxlength="80" autocomplete="off"></label>'
+      + '<label>Reason (recorded) <input name="reason" required minlength="10" maxlength="500" autocomplete="off"></label><button type="submit">Look up</button></form><div id="result"></div>');
+    document.querySelector('#lookup').addEventListener('submit', async event => {
+      event.preventDefault();
+      const f = new FormData(event.target);
+      const d = await request('/ops/account?' + new URLSearchParams({ id: f.get('id'), reason: f.get('reason') }));
+      if (d && d.paymentsDisabled) document.querySelector('#result').innerHTML = disabled('Account lookup', d);
+      else if (d) document.querySelector('#result').innerHTML = table([['Payment', 'providerPaymentId'], ['Amount', 'amount'], ['Status', 'status'], ['When', 'createdAt']], d.payments);
+    });
   },
-  async subscriptions() {
-    const data = await load('/ops/subscriptions?limit=20&offset=0');
-    if (!data) return;
-    const lifetime = (data.historicalLifetime || []).map(row => row.label).join(', ') || 'None';
-    view.innerHTML = '<div class="panel"><h2>Subscriptions</h2><p class="muted">Historical Lifetime: ' + lifetime + '</p>' + table([['Subscription', 'subscriptionId'], ['Offer', 'offerCode'], ['Status', 'status'], ['Paid through', 'paidThrough']], data.subscriptions) + '</div>';
-  },
-  async refunds() {
-    const data = await load('/ops/refunds?limit=20&offset=0');
-    if (!data) return;
-    view.innerHTML = '<div class="panel"><h2>Refunds and disputes</h2>' + table([['Refund', 'provider_refund_id'], ['Amount', 'amount'], ['Accepted', 'accepted']], data.refunds) + '</div>';
-  },
-  async receipts() {
-    const data = await load('/ops/receipts?limit=20&offset=0');
-    if (!data) return;
-    view.innerHTML = '<div class="panel"><h2>Receipts</h2>' + table([['Event', 'event_id'], ['State', 'state'], ['Stage', 'stage'], ['Attempt', 'attempt_id']], data.receipts) + '</div>';
-  },
-  async reconciliation() {
-    const data = await load('/ops/reconciliation?limit=20&offset=0');
-    if (!data) return;
-    view.innerHTML = '<div class="panel"><h2>Reconciliation</h2>' + table([['Payment', 'provider_payment_id'], ['Notice', 'linkage_error'], ['Severity', 'severity']], data.notices) + '</div>';
-  },
-  async audit() {
-    const data = await load('/ops/audit?limit=20&offset=0');
-    if (!data) return;
-    view.innerHTML = '<div class="panel"><h2>Audit</h2>' + table([['Action', 'action'], ['Account', 'account_id'], ['Event', 'event_id'], ['When', 'at']], data.audit) + '</div>';
+  async agreement() {
+    view.innerHTML = panel('Agreement status', '<p class="empty">Metadata only: status, timestamps and delivery state. Agreement text, names, contact details, signatures and photos are never shown here.</p>'
+      + '<form id="agreementLookup"><label>Agreement id <input name="id" required maxlength="40" autocomplete="off"></label>'
+      + '<label>Reason (recorded) <input name="reason" required minlength="10" maxlength="500" autocomplete="off"></label><button type="submit">Look up</button></form><div id="agreementResult"></div>');
+    document.querySelector('#agreementLookup').addEventListener('submit', async event => {
+      event.preventDefault();
+      const f = new FormData(event.target);
+      const d = await request('/ops/agreement-status?' + new URLSearchParams({ id: f.get('id'), reason: f.get('reason') }));
+      if (!d) return;
+      const a = d.agreement;
+      document.querySelector('#agreementResult').innerHTML = cards([['Id', a.id], ['Status', a.status], ['Mode', a.mode], ['Version', a.version], ['Created', a.createdAt || '-'], ['Sent', a.sentAt || '-'],
+        ['Link expires', a.linkExpiresAt || '-'], ['Signed', a.signedAt || '-'], ['Declined', a.declinedAt || '-'], ['Cancelled', a.cancelledAt || '-'], ['Photos', a.attachmentCount]])
+        + table([['When', 'at'], ['Accepted by mail service', 'accepted'], ['Transport', 'transport'], ['Error', 'error']], a.invitationDeliveries);
+    });
   },
   async health() {
-    const data = await load('/ops/health');
-    if (!data) return;
-    view.innerHTML = cards([['D1', data.d1], ['Schema', (data.schemaVersions || []).join(', ') || 'none'], ['Outbox', data.outboxBacklog], ['Processing', data.processingReceipts]]);
+    const d = await load('/ops/health');
+    if (!d) return;
+    if (d.paymentsDisabled) { view.innerHTML = disabled('Health', d); return; }
+    view.innerHTML = cards([['D1', d.d1], ['Schema', (d.schemaVersions || []).join(', ') || 'none'], ['Outbox', d.outboxBacklog], ['Processing', d.processingReceipts]]);
   },
 };
 
-document.querySelectorAll('nav button').forEach(button => {
-  button.addEventListener('click', () => {
-    document.querySelectorAll('nav button').forEach(item => item.setAttribute('aria-current', item === button ? 'true' : 'false'));
-    screens[button.dataset.view]();
-  });
+document.querySelector('#signout').addEventListener('click', async () => {
+  await post('/ops/session/end');
+  location.assign('/cdn-cgi/access/logout');
 });
-screens.overview();
+
+(async () => {
+  const me = await request('/ops/me');
+  const perms = new Set(me ? me.permissions : []);
+  document.querySelectorAll('nav button').forEach(button => {
+    button.hidden = !perms.has(button.dataset.perm);
+    button.addEventListener('click', () => {
+      document.querySelectorAll('nav button').forEach(item => item.setAttribute('aria-current', item === button ? 'true' : 'false'));
+      screens[button.dataset.view]();
+    });
+  });
+  if (me) screens.overview();
+})();

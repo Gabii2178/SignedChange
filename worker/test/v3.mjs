@@ -9,12 +9,12 @@ let ipc=0; const req=(p,o={},ip)=>mf.dispatchFetch('http://w'+p,{...o,headers:{O
 const J=async r=>{try{return await r.json()}catch{return{}}};
 const png='data:image/png;base64,'+readFileSync('test/sig.png').toString('base64');
 const jpg='data:image/jpeg;base64,'+Buffer.concat([Buffer.from([0xFF,0xD8,0xFF,0xE0]),Buffer.alloc(300,1)]).toString('base64');
-const realJpg = readFileSync('/tmp/att.jpg'); const attJ='data:image/jpeg;base64,'+realJpg.toString('base64');
+const realJpg = readFileSync(new URL('./att.jpg', import.meta.url)); const attJ='data:image/jpeg;base64,'+realJpg.toString('base64');
 const A=a=>({Authorization:`Bearer ${a.id}.${a.key}`});
 const acct=async()=>J(await req('/account/new',{method:'POST'}));
 const F={biz:'Ada Builds',bizCo:'Ada Builds Ltd',bizRole:'Owner',contact:'ada@x.com',client:'Bob Client',clientCo:'Bob Co',clientRole:'Director',clientContact:'bob@example.com',job:'Kitchen remodel',contractDate:'2026-10-01',
   desc:'Add extra valve and move sink.',priceDir:'inc',price:'999',lines:[{d:'Valve',a:'120.00'},{d:'Labour',a:'80'}],origAmount:'5000',taxRate:'19.25',currency:'XAF',newDate:'2026-12-01',daysAdded:'5',payTerms:'net14',payMethod:'Mobile money',date:'2026-11-04',title:'Contractor Change Order',lang:'en'};
-const create=(a,f={},x={})=>req('/doc/create',{method:'POST',headers:A(a),body:JSON.stringify({v:3,fields:{...F,...f},creatorSig:png,mode:'remote',tz:'Africa/Douala',...x})});
+const create=(a,f={},x={})=>req('/doc/create',{method:'POST',headers:A(a),body:JSON.stringify({v:3,template:'custom',fields:{...F,...f},creatorSig:png,mode:'remote',tz:'Africa/Douala',...x})});
 const a=await acct(); t('account', a.ok);
 let r=await create(a,{desc:'Due on [date] please'}); let j=await J(r); t('placeholder blocked', r.status===400&&j.placeholders&&j.placeholders[0]==='[date]');
 r=await create(a,{clientContact:''}); j=await J(r); t('remote requires contact', r.status===400&&j.field==='clientContact');
@@ -68,10 +68,10 @@ r=await req('/doc/cancel',{method:'POST',headers:A(a),body:JSON.stringify({d,act
 t('doc + attachment gone', !(await kv.get('doc:'+d)) && !(await kv.get(`att:${d}:0`)));
 r=await req('/doc/verify?id='+d); t('verify after delete 404', r.status===404);
 // in-person v3 gets final hash
-const c=await acct(); r=await req('/doc/create',{method:'POST',headers:A(c),body:JSON.stringify({v:3,fields:{...F,clientContact:''},creatorSig:png,otherSig:png,mode:'inperson'})}); j=await J(r);
+const c=await acct(); r=await req('/doc/create',{method:'POST',headers:A(c),body:JSON.stringify({v:3,template:'custom',fields:{...F,clientContact:''},creatorSig:png,otherSig:png,mode:'inperson'})}); j=await J(r);
 t('in-person v3 needs no contact, signed', r.status===200&&j.status==='signed');
 v=await J(await req('/doc/verify?id='+j.id)); t('in-person has final fingerprint', !!v.finalHash);
 // legacy v2 doc (no v) still works
-r=await req('/doc/create',{method:'POST',headers:A(c),body:JSON.stringify({fields:{biz:'A',client:'B',desc:'x',price:'1',currency:'USD',date:'2026-11-04'},creatorSig:png,mode:'remote'})}); t('legacy create still works', r.status===200);
+r=await req('/doc/create',{method:'POST',headers:A(c),body:JSON.stringify({template:'custom',fields:{biz:'A',client:'B',desc:'x',price:'1',currency:'USD',date:'2026-11-04'},creatorSig:png,mode:'remote'})}); t('legacy (non-v3) field set still creates', r.status===200);
 console.log(`${res.filter(Boolean).length}/${res.length} passed`);
 await mf.dispose();

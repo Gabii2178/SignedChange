@@ -1,6 +1,6 @@
 import { sendWelcome } from './email.js';
-import { deliverInvitation, emailOk, invitationMessage } from './mail.js';
-import { compareFields } from './compare.js';
+import { deliverInvitation, deliverOwnerNotice, emailOk } from './mail.js';
+import { compareFields, sideBySide } from './compare.js';
 import { resolveTemplate, schemaFor, unknownFields, missingRequired, publicSchema, fieldIssues, isIsoCurrency } from './template-schema.js';
 // SignedChange v2: accounts, server-side documents, remote signing, server-side PDF, subscriptions.
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
@@ -231,6 +231,7 @@ export async function renderPdf(doc, opts = {}) {
   if (v3) text(L.co + doc.coNo + (f.contractDate ? '  |  ' + L.cdate + ' ' + f.contractDate : ''), { size: 10, bold: true, color: grey });
   if (doc.status === 'declined') { text(L.declined + (doc.declinedBy || f.client).toUpperCase(), { size: 10, bold: true, color: red }); if (doc.declineReason) text(L.reason + doc.declineReason, { size: 9, color: red }); }
   else if (doc.status !== 'signed') text(L.draft + f.client.toUpperCase(), { size: 10, bold: true, color: red });
+  if (opts.legacyNote) text(opts.legacyNote, { size: 9, bold: true, color: red });
   y -= 6;
   const party = (n, co, role, c) => n + (role ? ', ' + role : '') + (co ? ' - ' + co : '') + (c ? '  |  ' + c : '');
   row(L.date, f.date); row(L.from, party(f.biz, f.bizCo, f.bizRole, f.contact)); row(L.other, party(f.client, f.clientCo, f.clientRole, f.clientContact)); row(L.job, f.job || '-');
@@ -359,7 +360,8 @@ export async function createDoc(req, env, h, ip, ipHash, acct) {
   doc.hash = await contentHash(doc);
   doc.ownerApprovedHash = doc.hash;
   let signToken = null;
-  if (mode === 'inperson') { doc.otherSig = otherSig; doc.signedAt = now; doc.signerName = rf.f.client; if (v3) { doc.otherSigHash = await sha256hex(b64bytes(otherSig)); doc.finalHash = await finalHash(doc); } }
+  // Phase E (GAP-E-V1-2): fingerprints for every in-person record. Without them verify and PDF report an integrity failure.
+  if (mode === 'inperson') { doc.otherSig = otherSig; doc.signedAt = now; doc.signerName = rf.f.client; if (!doc.creatorSigHash) doc.creatorSigHash = await sha256hex(b64bytes(creatorSig)); doc.otherSigHash = await sha256hex(b64bytes(otherSig)); doc.finalHash = await finalHash(doc); }
   else { signToken = rand(24); doc.signHash = await sha256hex('sign-v1:' + signToken); doc.signExp = Date.now() + SIGN_DAYS * 86400e3; }
   await env.PAYMENTS.put('doc:' + id, JSON.stringify(doc), { expirationTtl: DOC_TTL });
   await env.PAYMENTS.put('ver:' + id + ':1', JSON.stringify({ n: 1, parent: null, docId: id, by: 'owner', at: now, action: 'create', hash: doc.hash, template, fields: doc.fields }), { expirationTtl: DOC_TTL });
@@ -558,11 +560,10 @@ export async function inviteDoc(req, env, h, acct) {
   const toKey = await sha256hex('invite:' + to);
   const prior = await env.PAYMENTS.get('invite:' + doc.id + ':' + toKey, 'json');
   if (prior && prior.ok && prior.tokenHash === doc.signHash) return json({ ok: true, duplicate: true, emailed: false, accepted: false, transport: prior.transport || 'none', to }, 200, h);
-  const message = invitationMessage({ title: doc.fields && doc.fields.title, sender: doc.fields && doc.fields.biz, link: env.SITE_ORIGIN + '/sign.html#d=' + doc.id + '&t=' + token });
-  const result = await deliverInvitation(env, { ...message, to, docId: doc.id, eventId: toKey.slice(0, 24) });
-  await env.PAYMENTS.put('invite:' + doc.id + ':' + toKey, JSON.stringify({ to, tokenHash: doc.signHash, at: new Date().toISOString(), ok: !!result.ok, transport: result.transport || 'none' }), { expirationTtl: DOC_TTL });
+  const result = await deliverInvitation(env, { to, docId: doc.id, token, tokenHash: doc.signHash, title: doc.fields && doc.fields.title, sender: doc.fields && doc.fields.biz, lang: doc.fields && doc.fields.lang, expires: doc.signExp ? new Date(doc.signExp).toISOString().slice(0, 10) : '', eventId: toKey.slice(0, 24) }, req);
+  await env.PAYMENTS.put('invite:' + doc.id + ':' + toKey, JSON.stringify({ to, tokenHash: doc.signHash, at: new Date().toISOString(), ok: !!result.ok, transport: result.transport || 'none', ...(result.ok ? {} : { error: result.error || 'delivery-failed' }) }), { expirationTtl: DOC_TTL });
   if (result.ok) await docCoord(env, doc.id, { action: 'invite-note', acct: acct.id, to });
-  return json({ ok: true, duplicate: false, emailed: result.ok === true && result.transport !== 'fake', accepted: result.ok === true, transport: result.transport || 'none', to }, result.ok ? 200 : 502, h);
+  return json({ ok: true, duplicate: false, emailed: result.ok === true && result.transport !== 'fake', accepted: result.ok === true, transport: result.transport || 'none', error: result.ok ? undefined : (result.error || 'delivery-failed'), to }, result.ok ? 200 : 502, h);
 }
 export async function compareDoc(url, env, h, acct) {
   const d = url.searchParams.get('d');
@@ -575,7 +576,7 @@ export async function compareDoc(url, env, h, acct) {
   const left = rows.find(row => row.hash === leftHash && row.fields);
   const right = rows.find(row => row.hash === rightHash && row.fields);
   if (!left || !right) return json({ ok: false, error: 'That version has no stored fields to compare. Nothing was changed.' }, 409, h);
-  return json({ ok: true, current: out.hash, left: { n: left.n, action: left.action, hash: left.hash }, right: { n: right.n, action: right.action, hash: right.hash }, changes: compareFields(left.fields, right.fields) }, 200, h);
+  return json({ ok: true, current: out.hash, left: { n: left.n, action: left.action, hash: left.hash, at: left.at || null }, right: { n: right.n, action: right.action, hash: right.hash, at: right.at || null }, changes: compareFields(left.fields, right.fields), sideBySide: sideBySide(left.fields, right.fields, url.searchParams.get('lang') === 'fr' ? 'fr' : 'en') }, 200, h);
 }
 export async function sendDraft(req, env, h, ipHash, acct) {
   let b; try { b = await req.json(); } catch { return json({ ok: false, error: 'Bad request.' }, 400, h); }
@@ -630,7 +631,11 @@ async function docCoord(env, docId, body) {
     const j = await r.json();
     if (!j || typeof j !== 'object') return { ok: false, status: 503, code: 'coord' };
     return j;
-  } catch { return { ok: false, status: 503, code: 'coord', error: 'Document coordination is unavailable. Please try again.' }; }
+  } catch (e) {
+    // Phase E (GAP-A5-6): name the failure in Workers logs so a 503 can be attributed. No document data is logged.
+    console.warn('sc-doc-coord-503', body && body.action, String(e && (e.name + ': ' + e.message) || e).slice(0, 200));
+    return { ok: false, status: 503, code: 'coord', error: 'Document coordination is unavailable. Please try again.' };
+  }
 }
 function coordOut(env, docId, out) {
   const st = out.status || 503, h = out.h;
@@ -689,6 +694,11 @@ async function exactSignReplay(doc, life, body) {
   if (cleanLine(body.name, 120) !== life.signerName) return null;
   if (doc.signedAt && life.signedAt && doc.signedAt !== life.signedAt) return null;
   return { ok: true, status: 200, viewKey: life.viewKey, finalHash: life.finalHash };
+}
+async function sameSignature(body, life) {
+  const sig = body && pngOk(body.sig);
+  if (!sig || !life || !life.sigHash || !life.signerName) return false;
+  return (await sha256hex(b64bytes(sig))) === life.sigHash && cleanLine(body.name, 120) === life.signerName;
 }
 async function buildSigned(doc, body, life) {
   const sig = pngOk(body.sig);
@@ -763,9 +773,12 @@ async function writeTerminal(state, env, id, life, doc, body) {
     const built = buildDeclined(doc, body || {}, life);
     next = built.doc; next.lifeGen = life.gen;
   } else if (life.status === 'signed') {
-    const sig = body && pngOk(body.sig);
-    const stored = !sig && await state.storage.get(PENDING_SIG);
-    const useBody = sig ? body : stored ? { ...body, sig: stored, agree: true, hash: doc && doc.hash, name: life.signerName } : null;
+    // Phase E (GAP-E-RACE-1): the committed decision in `life` owns the signature, name and evidence.
+    // A concurrent request that only repairs KV must not substitute its own name, device or image.
+    const stored = await state.storage.get(PENDING_SIG);
+    const sig = stored || (body && pngOk(body.sig));
+    const ev = life.ev || null;
+    const useBody = sig ? { ...(ev ? {} : body), ...(ev ? { ipHash: ev.ipHash, country: ev.country, ua: ev.ua, tz: ev.tz, typed: ev.typed } : {}), sig, agree: true, hash: doc && doc.hash, name: life.signerName || (body && body.name) } : null;
     if (!useBody || !doc) throw new Error('kv-base');
     const built = await buildSigned({ ...doc, hash: doc.hash }, useBody, life);
     if (built.status) throw new Error('kv-base');
@@ -924,7 +937,8 @@ export async function runLifecycle(state, env, body) {
           if (Object.prototype.hasOwnProperty.call(observed, 'ownerApprovedHash') && observed.ownerApprovedHash !== observed.hash) return { type: 'respond', response: { ok: false, status: 409, error: 'The sender has not signed this version yet. Wait for their approval, then sign this same version.' } };
           const built = await buildSigned(observed, body, null);
           if (built.status) return { type: 'respond', response: { ok: false, ...built } };
-          const next = { gen, kvGen: life.kvGen || 0, status: 'signed', terminal: true, owner: observed.acct, opId, action, viewKey: built.viewKey, finalHash: built.finalHash, sigHash: built.sigHash, signerName: built.name, signedAt: built.signedAt, attCount: (observed.atts || []).length };
+          const next = { gen, kvGen: life.kvGen || 0, status: 'signed', terminal: true, owner: observed.acct, opId, action, viewKey: built.viewKey, finalHash: built.finalHash, sigHash: built.sigHash, signerName: built.name, signedAt: built.signedAt, attCount: (observed.atts || []).length,
+            ev: { ipHash: built.doc.signerIpHash || '', country: built.doc.signerCountry || '', ua: built.doc.signerUA || '', tz: built.doc.signerTz || '', typed: built.doc.signerTyped === true } };
           await txn.put(LIFE, next);
           await txn.put(PENDING_SIG, body.sig);
           return { type: 'write', life: next, success: { ok: true, status: 200, viewKey: built.viewKey, finalHash: built.finalHash } };
@@ -1041,6 +1055,7 @@ export async function runLifecycle(state, env, body) {
         const acked = await ackLife(state, step.life.gen);
         if (!acked) continue;
         if (step.type === 'write' || (incomplete && step.life.action === action)) {
+          if (action === 'sign' && step.type !== 'write' && !(await sameSignature(body, step.life))) return settled(step.life, action);
           if (action === 'sign' && step.life.viewKey) return { ok: true, status: 200, viewKey: step.life.viewKey, finalHash: step.life.finalHash };
           return step.success || { ok: true, status: 200 };
         }
@@ -1052,8 +1067,12 @@ export async function runLifecycle(state, env, body) {
         return settled(step.life, action);
       } catch { return { ok: false, status: 503, code: 'kv', error: 'Document coordination is unavailable. Please try again.' }; }
     }
+    console.warn('sc-lifecycle-503', body && body.action, 'retries-exhausted');
     return { ok: false, status: 503, code: 'coord', error: 'Document coordination is unavailable. Please try again.' };
-  } catch { return { ok: false, status: 503, code: 'coord', error: 'Document coordination is unavailable. Please try again.' }; }
+  } catch (e) {
+    console.warn('sc-lifecycle-503', body && body.action, String(e && (e.name + ': ' + e.message) || e).slice(0, 200));
+    return { ok: false, status: 503, code: 'coord', error: 'Document coordination is unavailable. Please try again.' };
+  }
 }
 
 async function loadSignable(env, d, t) {
@@ -1137,15 +1156,33 @@ export async function historyDoc(req, url, env, h, acct) {
   if (!out.ok) return coordOut(env, d, { ...out, h });
   return json({ ok: true, version: out.version, hash: out.hash, history: out.history || [] }, 200, h);
 }
+// R6: tell the owner (verified account email only) that the agreement was signed or declined.
+// Never blocks or changes the signing result: any failure is swallowed and only recorded.
+async function notifyOwner(env, req, docId, event) {
+  try {
+    if (!ID.test(docId || '')) return;
+    const doc = await env.PAYMENTS.get('doc:' + docId, 'json');
+    if (!doc || !doc.acct) return;
+    const owner = await env.PAYMENTS.get('acct:' + doc.acct, 'json');
+    if (!owner || owner.emailVerified !== true || !emailOk(owner.email)) return;
+    const f = doc.fields || {};
+    const r = await deliverOwnerNotice(env, { event, to: owner.email, docId, title: f.title, recipient: (event === 'doc.signed' ? (doc.signerName || f.client) : (doc.declinedBy || f.client)), lang: f.lang }, req);
+    await env.PAYMENTS.put('notice:' + docId + ':' + event, JSON.stringify({ at: new Date().toISOString(), ok: !!r.ok, transport: r.transport || 'none', ...(r.ok ? {} : { error: r.error || 'delivery-failed' }) }), { expirationTtl: DOC_TTL });
+  } catch { /* a notice never changes the agreement or the signer's answer */ }
+}
 export async function signDoc(req, env, h, ip, ipHash) {
   let b; try { b = await req.json(); } catch { return json({ ok: false, error: 'Bad request.' }, 400, h); }
   const out = await docCoord(env, b.d, { action: 'sign', t: b.t, sig: b.sig, name: b.name, agree: b.agree === true, hash: b.hash, tz: tzOk(b.tz), typed: b.typed === true, ipHash, country: req.headers.get('CF-IPCountry') || '', ua: ua(req) });
-  return coordOut(env, b.d, { ...out, h });
+  const res = await coordOut(env, b.d, { ...out, h });
+  if (res.status === 200) await notifyOwner(env, req, b.d, 'doc.signed');
+  return res;
 }
 export async function declineDoc(req, env, h, ip, ipHash) {
   let b; try { b = await req.json(); } catch { return json({ ok: false, error: 'Bad request.' }, 400, h); }
   const out = await docCoord(env, b.d, { action: 'decline', t: b.t, reason: b.reason, name: b.name, tz: tzOk(b.tz), ipHash, ua: ua(req) });
-  return coordOut(env, b.d, { ...out, h });
+  const res = await coordOut(env, b.d, { ...out, h });
+  if (res.status === 200) await notifyOwner(env, req, b.d, 'doc.declined');
+  return res;
 }
 // PDF access: owner (Authorization) or signer view key. The body must already match lifecycle authority.
 async function canReadDoc(req, url, env, doc) {
@@ -1169,6 +1206,31 @@ async function fingerprintsMatch(env, doc) {
   }
   return true;
 }
+// R10 legacy fingerprint policy (GAP-E-V1-3). A record is "legacy-unverifiable" only when ALL hold:
+// signed, in-person, not v3, created before the cutoff (default 2026-12-01T00:00Z, or SC_LEGACY_FP_CUTOFF),
+// carries none of the newer signature fingerprints (otherSigHash / finalHash), its content hash still
+// matches, any creatorSigHash present matches, and every photo matches. Such a record is shown and
+// served with a clear "integrity cannot be cryptographically verified" label. It is NEVER rewritten
+// and no fingerprint is invented for it. Any mismatch, or a v3 / remote / post-cutoff record missing
+// fingerprints, is still an integrity failure (409).
+export const LEGACY_FP_CUTOFF_DEFAULT = '2026-12-01T00:00:00.000Z';
+function legacyCutoff(env) {
+  const c = Date.parse((env && env.SC_LEGACY_FP_CUTOFF) || '');
+  return Number.isFinite(c) ? c : Date.parse(LEGACY_FP_CUTOFF_DEFAULT);
+}
+export async function legacyUnverifiable(env, doc) {
+  if (!doc || doc.status !== 'signed' || doc.mode !== 'inperson' || doc.v === 3 || !doc.otherSig) return false;
+  if (doc.otherSigHash || doc.finalHash) return false;
+  if (!(Date.parse(doc.created) < legacyCutoff(env))) return false;
+  if (!doc.hash || (await contentHash(doc)) !== doc.hash) return false;
+  if (doc.creatorSigHash && doc.creatorSig && (await sha256hex(b64bytes(doc.creatorSig))) !== doc.creatorSigHash) return false;
+  for (let i = 0; i < (doc.atts || []).length; i++) {
+    const raw = await loadPhoto(env, doc.id, doc.atts[i].hash, i);
+    if (!raw || (await sha256hex(b64bytes(raw))) !== doc.atts[i].hash) return false;
+  }
+  return true;
+}
+export const LEGACY_NOTE = 'Legacy record: created before signature fingerprints were recorded. The text and photos match their stored hashes, but the signatures cannot be cryptographically verified.';
 async function readStored(env, id) {
   if (env.SC_TEST_FAULT === 'cached-get') {
     const cached = await env.PAYMENTS.get('cache:' + id, 'json');
@@ -1185,7 +1247,10 @@ async function authoritativeDoc(env, id) {
   const doc = await readStored(env, id);
   const snap = gate.snapshot && gate.snapshot.status === 'signed' ? gate.snapshot : null;
   if (doc && doc.status === 'signed') {
-    if (!(await fingerprintsMatch(env, doc))) return { status: 409, error: 'This document failed its integrity check.' };
+    if (!(await fingerprintsMatch(env, doc))) {
+      if (await legacyUnverifiable(env, doc)) return { doc, lifeStatus: gate.terminalStatus || doc.status, legacy: true };
+      return { status: 409, error: 'This document failed its integrity check.' };
+    }
     return { doc, lifeStatus: gate.terminalStatus || doc.status };
   }
   if (gate.terminalStatus === 'signed' && snap && (!doc || doc.status !== 'signed')) {
@@ -1207,7 +1272,7 @@ export async function pdfResponse(req, url, env, h, ip) {
   if (!view.doc) return json({ ok: false, error: view.status === 409 ? view.error : view.status === 503 ? view.error : 'Not found.' }, view.status === 409 || view.status === 503 ? view.status : 404, h);
   if (!(await canReadDoc(req, url, env, view.doc))) return json({ ok: false, error: 'Not found.' }, 404, h);
   const doc = view.doc;
-  const bytes = await renderPdf(doc, { site: env.SITE_ORIGIN, atts: await loadAtts(env, doc) });
+  const bytes = await renderPdf(doc, { site: env.SITE_ORIGIN, atts: await loadAtts(env, doc), legacyNote: view.legacy ? LEGACY_NOTE : '' });
   const name = 'signedchange-' + doc.fields.client.replace(/[^\w]+/g, '-').slice(0, 40) + '-' + doc.fields.date + (doc.coNo ? '-CO' + doc.coNo : '') + (doc.status === 'signed' ? '' : doc.status === 'declined' ? '-DECLINED' : '-DRAFT') + '.pdf';
   return new Response(bytes, { status: 200, headers: { ...h, 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${name}"`, 'Access-Control-Expose-Headers': 'Content-Disposition' } });
 }
@@ -1239,7 +1304,7 @@ export async function verifyDoc(url, env, h) {
   if (!view.doc) return json({ ok: false, error: view.error }, view.status, h);
   if (view.doc.status === 'draft') return json({ ok: false, error: 'No document with this ID. It may have been deleted by its owner.' }, 404, h);
   const doc = view.doc, f = doc.fields;
-  return json({ ok: true, id, status: view.lifeStatus, title: f.title, coNo: doc.coNo || null, date: f.date, contractDate: f.contractDate || null, created: doc.created, signedAt: doc.signedAt || null, declinedAt: doc.declinedAt || null,
+  return json({ ok: true, id, status: view.lifeStatus, integrity: view.legacy ? 'legacy-unverifiable' : 'verified', ...(view.legacy ? { integrityNote: LEGACY_NOTE } : {}), title: f.title, coNo: doc.coNo || null, date: f.date, contractDate: f.contractDate || null, created: doc.created, signedAt: doc.signedAt || null, declinedAt: doc.declinedAt || null,
     mode: doc.mode, creator: { name: f.biz, company: f.bizCo || '', role: f.bizRole || '' }, other: { name: doc.signerName || f.client, company: f.clientCo || '', role: f.clientRole || '' },
     hash: doc.hash, creatorSigHash: doc.creatorSigHash || null, otherSigHash: doc.otherSigHash || null, finalHash: doc.finalHash || null, attachments: (doc.atts || []).map(a => ({ type: a.type, hash: a.hash })) }, 200, h);
 }
