@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { Miniflare } = require('../../worker/node_modules/miniflare');
-import { artifactDir, chromePath } from '../../scripts/browser-env.mjs';
+import { artifactDir, chromePath, composeContactSheet, pngSize } from '../../scripts/browser-env.mjs';
 
 const PORT = 8765;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
@@ -16,7 +16,7 @@ const site = new URL('..', import.meta.url).pathname;
 const root = new URL('../..', import.meta.url).pathname;
 // GAP-A5-5: the artifact directory was hardcoded to a box-only path. SC_ARTIFACT_DIR overrides it; an unwritable default falls back to /tmp.
 let art = artifactDir();
-const shots = '/tmp/m4-shots';
+const shots = '/tmp/m4-shots-' + process.pid;
 try { mkdirSync(art, { recursive: true }); } catch { art = '/tmp/m4-artifacts'; mkdirSync(art, { recursive: true }); }
 mkdirSync(shots, { recursive: true });
 for (const f of readdirSync(art)) {
@@ -74,19 +74,23 @@ const server = createServer(async (req, res) => {
 });
 await new Promise(r => server.listen(PORT, '127.0.0.1', r));
 
+const chromeDir = `/tmp/sc-m4-cdp-${process.pid}`;
 const chrome = spawn(chromePath(), [
-  '--headless=new', '--remote-debugging-port=9222', '--remote-allow-origins=*', `--user-data-dir=/tmp/sc-m4-cdp-${process.pid}`,
+  '--headless=new', '--remote-debugging-port=0', '--remote-allow-origins=*', `--user-data-dir=${chromeDir}`,
   '--no-sandbox', '--disable-gpu', '--no-first-run',
   '--host-resolver-rules=MAP www.paypal.com ~NOTFOUND, MAP www.paypalobjects.com ~NOTFOUND, MAP ipnpb.paypal.com ~NOTFOUND, MAP api-m.paypal.com ~NOTFOUND, MAP signedchange-unlock.signedchange.workers.dev ~NOTFOUND, MAP www.googletagmanager.com ~NOTFOUND, MAP www.google-analytics.com ~NOTFOUND',
 ], { stdio: 'ignore' });
+// A thrown error used to skip chrome.kill(). The next suite then attached to this process on the fixed port 9222
+// and inherited its localStorage, so the empty-change check saw a restored draft instead of an empty form.
+process.on('exit', () => { try { chrome.kill('SIGKILL'); } catch { /* already gone */ } });
 
 async function cdp() {
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 50; i++) {
     try {
-      const v = await fetch('http://127.0.0.1:9222/json/version');
-      const j = await v.json();
-      return j.webSocketDebuggerUrl;
-    } catch { await new Promise(r => setTimeout(r, 150)); }
+      const [port, path] = readFileSync(join(chromeDir, 'DevToolsActivePort'), 'utf8').trim().split('\n');
+      if (port && path) return `ws://127.0.0.1:${port}${path}`;
+    } catch { /* port file is written after Chrome starts */ }
+    await new Promise(r => setTimeout(r, 150));
   }
   throw new Error('chrome debug port did not open');
 }
@@ -206,7 +210,7 @@ const step1 = await evalJs(`document.getElementById('stepLabel').textContent`);
 t('wizard opens on step 1', step1.startsWith('Step 1 of 5'));
 await evalJs(`document.getElementById('next').click()`);
 const stayed = await evalJs(`document.getElementById('msg').textContent`);
-t('empty change is rejected', stayed.includes('Describe what changed'));
+t('empty change is rejected (' + stayed + ')', stayed.includes('Describe what changed'));
 await evalJs(`document.getElementById('desc').value = 'Add a valve and labour'; document.getElementById('desc').dispatchEvent(new Event('input', {bubbles:true})); document.getElementById('next').click();`);
 await evalJs(`document.getElementById('biz').value = 'Ada'; document.getElementById('client').value = 'Bob'; document.getElementById('clientContact').value = 'bob@example.com'; ['biz','client','clientContact'].forEach(id => document.getElementById(id).dispatchEvent(new Event('input', {bubbles:true}))); document.getElementById('next').click();`);
 await evalJs(`document.getElementById('price').value = '200'; document.getElementById('price').dispatchEvent(new Event('input', {bubbles:true})); document.getElementById('next').click();`);
@@ -1064,7 +1068,6 @@ t('copying a signed document opens a new form and leaves the finished record sig
 const externalHosts = blocked.filter(u => !u.startsWith('chrome-extension://') && !u.includes('paypal.com') && !u.includes('paypalobjects.com'));
 t('no non-payment external host is contacted (' + externalHosts.slice(0, 4).join(' ') + ')', externalHosts.length === 0);
 
-const { spawnSync } = await import('node:child_process');
 for (const theme of ['light', 'dark']) {
   await evalJs(`scSetTheme(${JSON.stringify(theme)})`);
   for (const w of [360, 390, 768, 1280]) {
@@ -1108,37 +1111,26 @@ for (const w of [360, 390, 768, 1280]) {
     ]]);
   }
 }
-const sheetScript = `
-from PIL import Image, ImageDraw
-import sys
-out, *srcs = sys.argv[1:]
-ims = [Image.open(s).convert('RGB') for s in srcs]
-w = sum(i.width for i in ims)
-h = max(i.height for i in ims)
-canvas = Image.new('RGB', (w, h + 28), (14, 26, 39))
-draw = ImageDraw.Draw(canvas)
-x = 0
-for im, src in zip(ims, srcs):
-    canvas.paste(im, (x, 28))
-    draw.text((x + 8, 6), src.split('/')[-1], fill=(244, 247, 251))
-    x += im.width
-canvas.save(out)
-`;
+const manifest = [];
+let sheetError = '';
 for (const [name, parts] of sheets) {
-  const args = [join(art, name), ...parts.map(n => join(shots, n))];
-  const made = spawnSync('python3', ['-c', sheetScript, ...args], { encoding: 'utf8' });
-  if (made.status !== 0) throw new Error(made.stderr || made.stdout || 'contact sheet failed');
+  try {
+    const sources = parts.map(n => readFileSync(join(shots, n)));
+    const sizes = sources.map(pngSize);
+    const buf = composeContactSheet(sources);
+    const size = pngSize(buf);
+    const wantW = sizes.reduce((sum, s) => sum + s.width, 0);
+    const wantH = Math.max(...sizes.map(s => s.height)) + 28;
+    if (size.width !== wantW || size.height !== wantH) throw new Error(name + ' is ' + size.width + 'x' + size.height + ', expected ' + wantW + 'x' + wantH);
+    const p = join(art, name);
+    writeFileSync(p, buf);
+    manifest.push(size.width + 'x' + size.height + '\t' + createHash('sha256').update(buf).digest('hex') + '\t' + p);
+  } catch (e) { sheetError = e && e.message ? e.message : String(e); break; }
 }
-const manifest = sheets.map(([name]) => {
-  const p = join(art, name);
-  const buf = readFileSync(p);
-  return buf.readUInt32BE(16) + 'x' + buf.readUInt32BE(20) + '\t' + createHash('sha256').update(buf).digest('hex') + '\t' + p;
-});
-writeFileSync(join(art, 'm4-screenshot-manifest.txt'), manifest.join('\n') + '\n');
+writeFileSync(join(art, 'm4-screenshot-manifest.txt'), manifest.join('\n') + (manifest.length ? '\n' : ''));
 console.log('SCREENSHOTS ' + manifest.length);
 manifest.forEach(line => console.log(line));
-const homePair = manifest[0];
-t('fresh catalogue, list and signing sheets saved', manifest.length === 8);
+t('fresh catalogue, list and signing sheets saved' + (sheetError ? ' (' + sheetError + ')' : ''), manifest.length === 8 && !sheetError);
 console.log(results.filter(Boolean).length + '/' + results.length + ' passed');
 chrome.kill('SIGKILL');
 server.close();
