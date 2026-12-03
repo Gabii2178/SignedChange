@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from 'node
 import { join, dirname, relative, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { GUARD_ID, MARKER_FILE, PROD_API, LEGACY_SITE, walk, scanPublic } from './guard-rules.mjs';
+import { GUARD_ID, MARKER_FILE, PROD_API, LEGACY_SITE, walk, scanPublic, contentHash } from './guard-rules.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
@@ -88,7 +88,10 @@ function build() {
   const hits = scanPublic(PUB, SITE);
   if (hits.length) { rmSync(OUT, { recursive: true, force: true }); fail('forbidden production payment/API references in output: ' + hits.map(h => h.file + ' [' + h.rule + ']').join(', ')); }
   let commit = 'unknown'; try { commit = execFileSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(); } catch {}
-  writeFileSync(join(PUB, MARKER_FILE), JSON.stringify({ guard: GUARD_ID, sourceCommit: commit, files: n, paymentsDisabled: true }, null, 2) + '\n');
+  // Phase G: the marker used to name HEAD even for an uncommitted tree. It now also says whether the inputs were dirty and carries a
+  // hash of the exact built assets, so the marker can never silently misattribute content to a commit.
+  let dirty = false; try { dirty = execFileSync('git', ['-C', ROOT, 'status', '--porcelain', '--untracked-files=all', '--', 'preview', 'site', 'worker/src', 'scripts', 'worker/package.json', 'worker/package-lock.json'], { encoding: 'utf8' }).trim().length > 0; } catch { dirty = true; }
+  writeFileSync(join(PUB, MARKER_FILE), JSON.stringify({ guard: GUARD_ID, sourceCommit: commit, sourceDirty: dirty, contentSha256: contentHash(PUB), files: n, paymentsDisabled: true }, null, 2) + '\n');
   return n;
 }
 

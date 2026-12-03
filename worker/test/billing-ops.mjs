@@ -139,8 +139,17 @@ t('20 console requests do not change payment rows', before.n === after.n && befo
 const tooBig = await call(db, '/ops/payments?limit=51&offset=0', 'Staff fixture-investigator');
 t('21 limits above 50 are rejected and a short page is bounded', tooBig.status === 400 && page.body.payments.length === 2 && page.body.limit === 2);
 
+// Check 22 (Phase G rewrite). The old version shelled out to `chrome --screenshot=...` with a fixed profile and a hard-coded
+// /opt/cursor/artifacts path. On a cold profile that one-shot mode never exits on the test box (reproduced standalone with a trivial
+// page: first launch hangs past 20 s, the second launch with the same profile finishes in under a second), so the check failed
+// for an environment reason and said nothing about the console. It now drives Chrome over CDP like the other browser suites and
+// asserts the rendered console itself: real PNGs at the exact viewport size, the console header and role badge, a populated view,
+// no error banner, and no sideways scrolling at 390 px.
 let browser = false;
 let browserNote = 'browser-not-run';
+const shotChecks = [];
+const { launchChrome, pngSize, artifactDir } = await import('../../scripts/browser-env.mjs');
+let chrome = null;
 try {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
@@ -163,31 +172,35 @@ try {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
-  const shot = async (width, height, name) => {
-    await new Promise((resolve, reject) => {
-      const child = spawn('/opt/google/chrome/chrome', [
-        '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
-        `--user-data-dir=/tmp/sc-ops-chrome-${width}`,
-        `--window-size=${width},${height}`,
-        '--virtual-time-budget=8000',
-        '--timeout=15000',
-        `--screenshot=/opt/cursor/artifacts/${name}`,
-        `http://127.0.0.1:${port}/ops/`,
-      ], { stdio: 'ignore' });
-      const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('chrome timed out')); }, 20000);
-      child.on('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error('chrome ' + code)); });
-    });
-    return statSync('/opt/cursor/artifacts/' + name).size > 1000;
+  chrome = await launchChrome();
+  const shot = async (width, height, name, mobile) => {
+    const page = await chrome.page(`http://127.0.0.1:${port}/ops/`, { width, height, mobile });
+    let dom = null;
+    for (let i = 0; i < 80; i++) {
+      dom = await page.evaluate(`(() => ({ title: (document.querySelector('header strong') || {}).textContent || '', role: (document.getElementById('role') || {}).textContent || '', loadingHidden: !document.getElementById('loading') || document.getElementById('loading').hidden || getComputedStyle(document.getElementById('loading')).display === 'none', errorHidden: document.getElementById('error').hidden, viewText: (document.getElementById('view') || {}).innerText || '', scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }))()`);
+      if (dom.loadingHidden && dom.viewText.trim()) break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const png = await page.screenshot();
+    await page.close();
+    writeFileSync(join(artifactDir(), name), png);
+    const size = pngSize(png);
+    return { name, png: png.length, size, dom, ok: png.length > 1000 && size.width === width && size.height === height && /SignedChange operations/.test(dom.title) && dom.role.trim().length > 0 && dom.errorHidden && dom.loadingHidden && dom.viewText.trim().length > 0 && dom.scrollWidth <= dom.innerWidth + 1 };
   };
-  const desktop = await shot(1280, 800, 'ops-console-desktop.png');
-  const mobile = await shot(390, 844, 'ops-console-mobile.png');
+  shotChecks.push(await shot(1280, 800, 'ops-console-desktop.png', false));
+  shotChecks.push(await shot(390, 844, 'ops-console-mobile.png', true));
   server.close();
-  browser = desktop && mobile;
-  browserNote = 'google-chrome headless screenshots at 1280x800 and 390x844';
+  browser = shotChecks.every(x => x.ok);
+  browserNote = 'headless Chrome over CDP: ' + shotChecks.map(x => `${x.size.width}x${x.size.height} png ${x.png} bytes, role "${x.dom.role.trim()}", view ${x.dom.viewText.trim().length} chars`).join('; ');
 } catch (error) {
   browserNote = 'browser check failed: ' + error.message;
+} finally {
+  if (chrome) await chrome.close();
 }
-t('22 desktop and mobile screenshots were captured (' + browserNote + ')', browser);
+t('22 desktop and mobile screenshots were captured and the console rendered (' + browserNote + ')', browser);
+for (const x of shotChecks) {
+  t(`22 ${x.name}: exact viewport size, header, role badge, populated view, no error banner, no sideways scroll`, x.ok, JSON.stringify({ size: x.size, dom: { ...x.dom, viewText: x.dom.viewText.slice(0, 60) } }));
+}
 
 await openedClose();
 async function openedClose() { await opened.mf.dispose(); await opsMf.dispose(); }

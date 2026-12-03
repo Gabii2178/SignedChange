@@ -3,6 +3,7 @@
 // describe what must NOT appear in a preview build.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { createHash } from 'node:crypto';
 
 export const GUARD_ID = 'sc-preview-guard/1';
 export const MARKER_FILE = 'preview-build.json';
@@ -53,4 +54,12 @@ export function scanPublic(publicDir, siteDir) {
     for (const r of ids) if (t.includes(r.value)) hits.push({ file: rel, rule: r.id });
   }
   return hits;
+}
+
+// Phase G: sha256 over every file under dir (sorted relative path + bytes), excluding the build marker itself.
+// The marker stores this so a checker can prove the assets it sees are the assets that were built.
+export function contentHash(dir) {
+  const h = createHash('sha256');
+  for (const p of walk(dir).map(f => relative(dir, f).split('\\').join('/')).filter(r => r !== MARKER_FILE).sort()) { h.update(p + '\0'); h.update(readFileSync(join(dir, p))); h.update('\0'); }
+  return h.digest('hex');
 }

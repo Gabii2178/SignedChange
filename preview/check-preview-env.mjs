@@ -114,7 +114,9 @@ export async function checkPredeploy(root) {
   const m = JSON.parse(readFileSync(mk, 'utf8'));
   if (m.guard !== 'sc-preview-guard/1' || m.paymentsDisabled !== true) bad('marker', 'build marker is not a guarded preview build');
   if (head && m.sourceCommit !== head) bad('stale-build', `build marker commit ${String(m.sourceCommit).slice(0, 7)} != HEAD ${head.slice(0, 7)}; rebuild`);
-  const { scanPublic } = await import(pathToFileURL(join(root, 'preview', 'guard-rules.mjs')).href);
+  const { scanPublic, contentHash } = await import(pathToFileURL(join(root, 'preview', 'guard-rules.mjs')).href);
+  if (m.sourceDirty !== false) bad('dirty-build', 'build marker says the build inputs were not clean (sourceDirty must be false); commit, then rebuild');
+  if (typeof m.contentSha256 !== 'string' || contentHash(pub) !== m.contentSha256) bad('content-mismatch', 'built assets do not match the content hash recorded in the build marker; rebuild');
   const hits = scanPublic(pub, join(root, 'site'));
   if (hits.length) bad('forbidden-output', 'built assets contain forbidden references: ' + hits.map(h => h.file + '[' + h.rule + ']').join(', '));
   const w = readFileSync(wk, 'utf8');

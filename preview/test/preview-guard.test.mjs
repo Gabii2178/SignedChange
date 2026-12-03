@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { FORBIDDEN, GUARD_ID, MARKER_FILE, productionIdentifiers, scanPublic, walk } from '../guard-rules.mjs';
+import { FORBIDDEN, GUARD_ID, MARKER_FILE, productionIdentifiers, scanPublic, walk, contentHash } from '../guard-rules.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SITE = join(ROOT, 'site');
@@ -63,6 +63,13 @@ test('app.js and app.html carry the disabled-checkout stub', () => {
 test('build marker is written', () => {
   const j = JSON.parse(readFileSync(join(PUB, MARKER_FILE), 'utf8'));
   assert.equal(j.guard, GUARD_ID); assert.equal(j.paymentsDisabled, true);
+});
+
+test('build marker records dirtiness and a content hash that matches the built assets (Phase G)', () => {
+  const j = JSON.parse(readFileSync(join(PUB, MARKER_FILE), 'utf8'));
+  assert.equal(typeof j.sourceDirty, 'boolean');
+  assert.match(j.contentSha256, /^[0-9a-f]{64}$/);
+  assert.equal(contentHash(PUB), j.contentSha256);
 });
 
 test('production site/ is not modified by the preview build', () => {

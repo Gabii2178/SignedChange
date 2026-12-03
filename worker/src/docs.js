@@ -306,8 +306,12 @@ const ua = req => cleanLine(req.headers.get('User-Agent'), 200);
 const tzOk = s => /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$|^UTC[+-]?\d{0,2}(:\d\d)?$/.test(s || '') ? s.slice(0, 60) : '';
 export async function createDoc(req, env, h, ip, ipHash, acct) {
   let b; try { b = await req.json(); } catch { return json({ ok: false, error: 'Bad request.' }, 400, h); }
-  if (b.template == null || String(b.template).trim() === '') return json({ ok: false, error: 'Choose a starting point.', field: 'tpl' }, 400, h);
-  const template = resolveTemplate(b.template);
+  // R8 / V1 compatibility (Phase G). A V3 request (`v: 3`, sent by the current client) must choose its starting point:
+  // a missing or blank template is a 400. A V1 request (no `v: 3`) never sent `template`; for those, an ABSENT template means
+  // the blank "custom" starting point (the V1 field set). A template that is present but blank is an error for every client.
+  const v3req = b.v === 3;
+  if ((b.template == null && v3req) || (b.template != null && String(b.template).trim() === '')) return json({ ok: false, error: 'Choose a starting point.', field: 'tpl' }, 400, h);
+  const template = resolveTemplate(b.template == null ? 'custom' : b.template);
   if (!template) return json({ ok: false, error: 'That starting point is not recognized.', field: 'tpl' }, 400, h);
   const extra = unknownFields(b.fields);
   if (extra.length) return json({ ok: false, error: 'The field "' + extra[0] + '" is not part of this starting point.', field: extra[0] }, 400, h);
@@ -337,6 +341,7 @@ export async function createDoc(req, env, h, ip, ipHash, acct) {
     const r2 = await lock(env, `freeip:${ipHash}:${month}`, { op: 'use', limit: FREE_PER_IP_MONTH });
     if (!r2.ok) { await lock(env, 'used:' + acct.id, { op: 'unuse' }); return json({ ok: false, error: 'free_limit', message: 'Free documents from this network are used up this month. Upgrade to Pro for unlimited documents.' }, 402, h); }
   } else await lock(env, 'used:' + acct.id, { op: 'use', limit: null });
+  if (mode === 'inperson') await fingerprintEpoch(env); // Phase G: stamp this environment's fingerprint epoch before the first fingerprinted record exists
   const id = rand(18), now = new Date().toISOString();
   const doc = { id, acct: acct.id, fields: rf.f, creatorSig, mode, tier: pro ? 'pro' : 'free', created: now, status: mode === 'inperson' ? 'signed' : 'pending' };
   if (v3) {
@@ -547,6 +552,10 @@ export async function readDraft(url, env, h, acct) {
   }
   return json({ ok: true, id: doc.id, status: 'draft', hash: doc.hash, version: doc.version || 1, attachments }, 200, h);
 }
+// Phase G: invitation caps. Real mail (MAIL_SEND_ENABLED=true) lets an account owner mail any address with sender-controlled text,
+// so each account gets a daily cap and each document a recipient cap. Both are env-tunable (positive integers).
+export const INVITE_LIMITS = Object.freeze({ perAccountDay: 20, perDocument: 5 });
+const capOf = (value, fallback) => { const n = Number.parseInt(value, 10); return Number.isFinite(n) && n > 0 ? n : fallback; };
 export async function inviteDoc(req, env, h, acct) {
   let b; try { b = await req.json(); } catch { return json({ ok: false, error: 'Bad request.' }, 400, h); }
   if (!ID.test(b.d || '')) return json({ ok: false, error: 'Not found.' }, 404, h);
@@ -560,8 +569,14 @@ export async function inviteDoc(req, env, h, acct) {
   const toKey = await sha256hex('invite:' + to);
   const prior = await env.PAYMENTS.get('invite:' + doc.id + ':' + toKey, 'json');
   if (prior && prior.ok && prior.tokenHash === doc.signHash) return json({ ok: true, duplicate: true, emailed: false, accepted: false, transport: prior.transport || 'none', to }, 200, h);
+  const docCap = capOf(env.INVITE_PER_DOC_LIMIT, INVITE_LIMITS.perDocument), dayCap = capOf(env.INVITE_PER_ACCOUNT_DAY_LIMIT, INVITE_LIMITS.perAccountDay);
+  const perDoc = await lock(env, 'invdoc:' + doc.id, { op: 'use', limit: docCap });
+  if (!perDoc.ok) return json({ ok: false, error: 'invite_limit_document', message: 'This document has already been emailed to ' + docCap + ' addresses. Copy the signing link instead.' }, 429, h);
+  const perDay = await lock(env, `invday:${acct.id}:${new Date().toISOString().slice(0, 10)}`, { op: 'use', limit: dayCap });
+  if (!perDay.ok) { await lock(env, 'invdoc:' + doc.id, { op: 'unuse' }); return json({ ok: false, error: 'invite_limit_account', message: 'Daily invitation limit reached (' + dayCap + '). Try again tomorrow or copy the signing link.' }, 429, h); }
   const result = await deliverInvitation(env, { to, docId: doc.id, token, tokenHash: doc.signHash, title: doc.fields && doc.fields.title, sender: doc.fields && doc.fields.biz, lang: doc.fields && doc.fields.lang, expires: doc.signExp ? new Date(doc.signExp).toISOString().slice(0, 10) : '', eventId: toKey.slice(0, 24) }, req);
   await env.PAYMENTS.put('invite:' + doc.id + ':' + toKey, JSON.stringify({ to, tokenHash: doc.signHash, at: new Date().toISOString(), ok: !!result.ok, transport: result.transport || 'none', ...(result.ok ? {} : { error: result.error || 'delivery-failed' }) }), { expirationTtl: DOC_TTL });
+  if (!result.ok) { await lock(env, 'invdoc:' + doc.id, { op: 'unuse' }); await lock(env, `invday:${acct.id}:${new Date().toISOString().slice(0, 10)}`, { op: 'unuse' }); }
   if (result.ok) await docCoord(env, doc.id, { action: 'invite-note', acct: acct.id, to });
   return json({ ok: true, duplicate: false, emailed: result.ok === true && result.transport !== 'fake', accepted: result.ok === true, transport: result.transport || 'none', error: result.ok ? undefined : (result.error || 'delivery-failed'), to }, result.ok ? 200 : 502, h);
 }
@@ -1207,21 +1222,43 @@ async function fingerprintsMatch(env, doc) {
   return true;
 }
 // R10 legacy fingerprint policy (GAP-E-V1-3). A record is "legacy-unverifiable" only when ALL hold:
-// signed, in-person, not v3, created before the cutoff (default 2026-12-01T00:00Z, or SC_LEGACY_FP_CUTOFF),
+// signed, in-person, not v3, created before the FINGERPRINT EPOCH of this environment,
 // carries none of the newer signature fingerprints (otherSigHash / finalHash), its content hash still
 // matches, any creatorSigHash present matches, and every photo matches. Such a record is shown and
 // served with a clear "integrity cannot be cryptographically verified" label. It is NEVER rewritten
-// and no fingerprint is invented for it. Any mismatch, or a v3 / remote / post-cutoff record missing
+// and no fingerprint is invented for it. Any mismatch, or a v3 / remote / post-epoch record missing
 // fingerprints, is still an integrity failure (409).
-export const LEGACY_FP_CUTOFF_DEFAULT = '2026-12-01T00:00:00.000Z';
-function legacyCutoff(env) {
-  const c = Date.parse((env && env.SC_LEGACY_FP_CUTOFF) || '');
-  return Number.isFinite(c) ? c : Date.parse(LEGACY_FP_CUTOFF_DEFAULT);
+// Phase G: the epoch is DEPLOY-TIME based, not a fixed calendar date. The old fixed cutoff (2026-12-01T00:00Z) was earlier than the
+// real deploy time, so an unfingerprinted in-person record written by the old code AFTER that date would have turned into a 409
+// the moment this code went live. Now the epoch is the first moment this code ran against this environment's KV (written once to
+// `sc:fp-epoch:v1`, never overwritten, so each environment gets its own: preview now, production only when it is deployed there).
+// Everything created by older code is therefore before the epoch; everything created by this code carries fingerprints.
+// SC_LEGACY_FP_CUTOFF (ISO date) still pins the epoch explicitly when the owner wants that. If KV is unreadable the epoch falls back
+// to "now", which only widens the labelled-legacy window and never turns a record into a failure.
+export const FP_EPOCH_KEY = 'sc:fp-epoch:v1';
+const epochMemo = new WeakMap();
+export async function fingerprintEpoch(env) {
+  const pinned = Date.parse((env && env.SC_LEGACY_FP_CUTOFF) || '');
+  if (Number.isFinite(pinned)) return pinned;
+  const store = env && env.PAYMENTS;
+  if (!store) return Date.now();
+  if (epochMemo.has(store)) return epochMemo.get(store);
+  try {
+    let at = Date.parse(await store.get(FP_EPOCH_KEY));
+    if (!Number.isFinite(at)) {
+      at = Date.now();
+      await store.put(FP_EPOCH_KEY, new Date(at).toISOString());
+      const settled = Date.parse(await store.get(FP_EPOCH_KEY));
+      if (Number.isFinite(settled)) at = Math.min(at, settled);
+    }
+    epochMemo.set(store, at);
+    return at;
+  } catch { return Date.now(); }
 }
 export async function legacyUnverifiable(env, doc) {
   if (!doc || doc.status !== 'signed' || doc.mode !== 'inperson' || doc.v === 3 || !doc.otherSig) return false;
   if (doc.otherSigHash || doc.finalHash) return false;
-  if (!(Date.parse(doc.created) < legacyCutoff(env))) return false;
+  if (!(Date.parse(doc.created) < await fingerprintEpoch(env))) return false;
   if (!doc.hash || (await contentHash(doc)) !== doc.hash) return false;
   if (doc.creatorSigHash && doc.creatorSig && (await sha256hex(b64bytes(doc.creatorSig))) !== doc.creatorSigHash) return false;
   for (let i = 0; i < (doc.atts || []).length; i++) {
@@ -1332,7 +1369,9 @@ function decodeCursor(raw, acctId, limit) {
 function listRow(d) {
   return { id: d.id, title: d.fields.title, client: d.fields.client, price: d.fields.price, currency: d.fields.currency, date: d.fields.date, status: d.status, created: d.created, signedAt: d.signedAt || null, mode: d.mode,
     expires: d.status === 'pending' && d.signExp ? new Date(d.signExp).toISOString() : null, coNo: d.coNo || null, v: d.v || 2, total: d.v === 3 ? amounts(d.fields).tot : null,
-    declineReason: d.declineReason || null, declinedAt: d.declinedAt || null, fields: d.fields, version: d.version || 1, hash: d.hash || null };
+    declineReason: d.declineReason || null, declinedAt: d.declinedAt || null, fields: d.fields, version: d.version || 1, hash: d.hash || null,
+    // Phase G: true while the current version is an invited person's counter-proposal the owner has not approved yet.
+    awaitingApproval: d.status === 'pending' && Object.prototype.hasOwnProperty.call(d, 'ownerApprovedHash') && d.ownerApprovedHash !== d.hash };
 }
 export async function me(env, acct, h, url) {
   const pro = await proStatus(env, acct);

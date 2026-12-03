@@ -35,10 +35,12 @@ function viewLink(origin, docId, viewKey) {
 }
 
 const FOOT = { en: 'Questions? Reply or write to', fr: 'Des questions ? Répondez ou écrivez à' };
+// Phase G: the "copy this link" fallback line was English in French mail. Wording is on the FR review list (V2_PHASE_G_FR_EMAIL_REVIEW.md).
+const COPY = { en: 'If the button does not work, copy this link:', fr: 'Si le bouton ne fonctionne pas, copiez ce lien :' };
 function layout({ origin, heading, paras, cta, note, why, lang }) {
   const host = origin.replace(/^https?:\/\//, '');
   const p = paras.map(x => `<p style="margin:0 0 14px;font-size:15px;line-height:1.55">${esc(x)}</p>`).join('');
-  const button = cta ? `<p style="text-align:center;margin:6px 0 22px"><a href="${esc(cta.url)}" style="display:inline-block;background:${BRAND.blue};color:#fff;text-decoration:none;font-weight:700;padding:12px 26px;border-radius:9px">${esc(cta.label)}</a></p><p style="margin:0 0 16px;font-size:12px;color:${BRAND.muted};word-break:break-all">If the button does not work, copy this link: ${esc(cta.url)}</p>` : '';
+  const button = cta ? `<p style="text-align:center;margin:6px 0 22px"><a href="${esc(cta.url)}" style="display:inline-block;background:${BRAND.blue};color:#fff;text-decoration:none;font-weight:700;padding:12px 26px;border-radius:9px">${esc(cta.label)}</a></p><p style="margin:0 0 16px;font-size:12px;color:${BRAND.muted};word-break:break-all">${esc(COPY[lang] || COPY.en)} ${esc(cta.url)}</p>` : '';
   const small = note ? `<p style="margin:0;font-size:13px;color:${BRAND.muted};line-height:1.5">${esc(note)}</p>` : '';
   return `<!doctype html><html lang="${lang === 'fr' ? 'fr' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(heading)}</title></head><body style="margin:0;background:${BRAND.bg};font-family:Arial,Helvetica,sans-serif;color:#1a2b3c">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${BRAND.bg};padding:24px 12px"><tr><td align="center">

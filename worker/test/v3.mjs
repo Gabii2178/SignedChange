@@ -72,6 +72,10 @@ const c=await acct(); r=await req('/doc/create',{method:'POST',headers:A(c),body
 t('in-person v3 needs no contact, signed', r.status===200&&j.status==='signed');
 v=await J(await req('/doc/verify?id='+j.id)); t('in-person has final fingerprint', !!v.finalHash);
 // legacy v2 doc (no v) still works
-r=await req('/doc/create',{method:'POST',headers:A(c),body:JSON.stringify({template:'custom',fields:{biz:'A',client:'B',desc:'x',price:'1',currency:'USD',date:'2026-11-04'},creatorSig:png,mode:'remote'})}); t('legacy (non-v3) field set still creates', r.status===200);
+r=await req('/doc/create',{method:'POST',headers:A(c),body:JSON.stringify({fields:{biz:'A',client:'B',desc:'x',price:'1',currency:'USD',date:'2026-11-04'},creatorSig:png,mode:'remote'})}); j=await J(r); t('legacy create still works (V1 client, no template field)', r.status===200&&j.template==='custom');
+// R8 V1 compatibility (Phase G): the stored record is the blank starting point, and a PRESENT-but-blank template is still rejected.
+const lrec=JSON.parse(await kv.get('doc:'+j.id)); t('V1 create stores template custom and no v3 marker', lrec.template==='custom'&&!lrec.v);
+r=await req('/doc/create',{method:'POST',headers:A(c),body:JSON.stringify({template:'  ',fields:{biz:'A',client:'B',desc:'x',price:'1',currency:'USD',date:'2026-11-04'},creatorSig:png,mode:'remote'})}); j=await J(r); t('explicit blank template is still rejected', r.status===400&&j.field==='tpl');
+r=await req('/doc/create',{method:'POST',headers:A(c),body:JSON.stringify({template:'nonsense',fields:{biz:'A',client:'B',desc:'x',price:'1',currency:'USD',date:'2026-11-04'},creatorSig:png,mode:'remote'})}); t('unknown template is still rejected', r.status===400);
 console.log(`${res.filter(Boolean).length}/${res.length} passed`);
 await mf.dispose();

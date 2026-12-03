@@ -23,19 +23,34 @@ jobs:
         run: node --test preview/test/*.test.mjs
       - name: Guarded preview build (local artifact only, not deployed)
         run: node preview/build-preview.mjs
-  # Added at integration (R15). Same rules: no secrets, no Cloudflare credentials, no deploy, no real email,
+  # Added at integration (R15), reworked in Phase G. Same rules: no secrets, no Cloudflare credentials, no deploy, no real email,
   # no payment provider (PayPal hosts pinned to loopback in every suite). worker/test/live.mjs is never run.
-  # Not yet observed running on GitHub Actions: status is IMPLEMENTED until a run is seen.
+  # Phase G fixes: Node 22 AND 24 (all earlier evidence was Node 24 only); no box-only /opt/cursor/artifacts path (SC_ARTIFACT_DIR is
+  # set to a workspace folder and Chrome is found at its normal runner path); playwright-core is installed at a pinned version because
+  # phase-d-ui, owner-approval and preview-network need it; the suites no longer need internet (exchange rates are stubbed in-test).
+  # NOT yet observed running on GitHub Actions: status is IMPLEMENTED until a run is seen.
   local-suites:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    env:
+      SC_ARTIFACT_DIR: ${{ github.workspace }}/.test-artifacts
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
       - name: Install worker dev dependencies
         run: npm ci --no-audit --no-fund
         working-directory: worker
+      - name: Install pinned playwright-core (browser harness only; no browsers are downloaded, system Chrome is used)
+        run: |
+          npm install --no-save --no-package-lock --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core@1.65.1
+          echo "PLAYWRIGHT_CORE=$RUNNER_TEMP/pw/node_modules/playwright-core" >> "$GITHUB_ENV"
+      - name: Show browser
+        run: google-chrome --version
       - name: Worker, payment-local, ops, preview and site suites (Miniflare, local only)
         run: node scripts/test-all.mjs --group worker,payment-local,ops,preview,site --json .test-artifacts/test-results.json
       - name: Browser suites (headless Chrome on the runner, local servers only)
@@ -43,5 +58,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: test-results
+          name: test-results-node${{ matrix.node }}
           path: .test-artifacts/
