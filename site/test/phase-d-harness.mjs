@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { createRequire } from 'node:module';
+import { chromePath } from '../../scripts/browser-env.mjs';
 
 const require = createRequire(import.meta.url);
 function loadPlaywright() {
@@ -50,7 +51,7 @@ export async function start(port = 8791) {
   });
   await new Promise(r => server.listen(port, '127.0.0.1', r));
   const { chromium } = loadPlaywright();
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  const browser = await chromium.launch({ headless: true, executablePath: chromePath(), args: ['--no-sandbox', '--disable-dev-shm-usage'] });
   async function page({ width = 1440, height = 900, lang = 'en', theme = 'light', mobile = false } = {}) {
     const ctx = await browser.newContext({ viewport: { width, height }, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 1 });
     await ctx.addInitScript(([l, t]) => { try { if (!sessionStorage.getItem('pd_init')) { sessionStorage.setItem('pd_init', '1'); localStorage.setItem('sc_lang', l); localStorage.setItem('sc_theme', t); localStorage.setItem('sc_consent', 'denied'); } } catch {} }, [lang, theme]);

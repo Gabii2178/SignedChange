@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { spawn } from 'node:child_process';
+import { chromePath } from '../../scripts/browser-env.mjs';
 const PORT = 8771;
 const site = new URL('..', import.meta.url).pathname;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
@@ -14,7 +15,7 @@ const server = createServer((req, res) => {
   res.end(readFileSync(file));
 });
 await new Promise(r => server.listen(PORT, '127.0.0.1', r));
-const chrome = spawn('google-chrome', ['--headless=new', '--disable-gpu', '--no-sandbox', '--remote-debugging-port=9344', '--remote-allow-origins=*', '--user-data-dir=/tmp/sc-fr-cdp'], { stdio: 'ignore' });
+const chrome = spawn(chromePath(), ['--headless=new', '--disable-gpu', '--no-sandbox', '--remote-debugging-port=9344', '--remote-allow-origins=*', '--user-data-dir=/tmp/sc-fr-cdp'], { stdio: 'ignore' });
 async function cdp() {
   for (let i = 0; i < 40; i++) {
     try { return (await (await fetch('http://127.0.0.1:9344/json/version')).json()).webSocketDebuggerUrl; }

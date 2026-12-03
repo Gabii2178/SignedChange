@@ -185,7 +185,23 @@
   "compare.missing": "That version has no stored fields to compare.",
   "compare.added": "Added",
   "compare.removed": "Removed",
-  "compare.changed": "Changed"
+  "compare.changed": "Changed",
+  "approve.title": "This change needs your approval",
+  "approve.explain": "{name} proposed version {n}. Read what changed above. They cannot sign until you approve this exact version.",
+  "approve.agree": "I have read version {n} and I approve it.",
+  "approve.sig": "Your signature",
+  "approve.clear": "Clear",
+  "approve.type": "Type my name instead",
+  "approve.button": "Approve this version",
+  "approve.needAgree": "Tick the box to confirm you read this version.",
+  "approve.needSig": "Sign first, then approve.",
+  "approve.done": "Approved. They can now sign version {n}.",
+  "approve.stale": "This version changed. Reload it, read the new version, then approve.",
+  "approve.down": "We cannot confirm this right now. Nothing was approved.",
+  "approve.wait": "Too many requests. Wait a minute and try again.",
+  "approve.error": "Could not approve. Nothing was changed.",
+  "approve.badge": "Waiting for your approval: they proposed a change.",
+  "approve.review": "Review and approve"
 };
   if (!window.SC_MESSAGES) window.SC_MESSAGES = { en: {} };
   window.SC_MESSAGES.en = Object.assign(window.SC_MESSAGES.en || {}, extra);
@@ -638,6 +654,22 @@
   "compare.missing": "Cette version n’a pas de champs enregistrés à comparer.",
   "compare.added": "Ajouté",
   "compare.removed": "Retiré",
-  "compare.changed": "Modifié"
+  "compare.changed": "Modifié",
+  "approve.title": "Cette modification attend votre approbation",
+  "approve.explain": "{name} a proposé la version {n}. Lisez les changements ci-dessus. Cette personne ne pourra pas signer avant que vous approuviez exactement cette version.",
+  "approve.agree": "J’ai lu la version {n} et je l’approuve.",
+  "approve.sig": "Votre signature",
+  "approve.clear": "Effacer",
+  "approve.type": "Saisir mon nom à la place",
+  "approve.button": "Approuver cette version",
+  "approve.needAgree": "Cochez la case pour confirmer que vous avez lu cette version.",
+  "approve.needSig": "Signez d’abord, puis approuvez.",
+  "approve.done": "Approuvée. Cette personne peut maintenant signer la version {n}.",
+  "approve.stale": "Cette version a changé. Rechargez-la, lisez la nouvelle version, puis approuvez.",
+  "approve.down": "Impossible de confirmer pour le moment. Rien n’a été approuvé.",
+  "approve.wait": "Trop de demandes. Attendez une minute et réessayez.",
+  "approve.error": "Impossible d’approuver. Rien n’a été modifié.",
+  "approve.badge": "En attente de votre approbation : une modification a été proposée.",
+  "approve.review": "Examiner et approuver"
 };
 })();

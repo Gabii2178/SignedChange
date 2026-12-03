@@ -8,11 +8,11 @@ import { createRequire } from 'node:module';
 import vm from 'node:vm';
 
 const require = createRequire(import.meta.url);
+import { artifactDir, chromePath } from '../../scripts/browser-env.mjs';
 const { Miniflare } = require('../../worker/node_modules/miniflare');
 const site = new URL('..', import.meta.url).pathname;
 const root = new URL('../..', import.meta.url).pathname;
-const art = '/opt/cursor/artifacts';
-mkdirSync(art, { recursive: true });
+const art = artifactDir(); // Phase G: portable (SC_ARTIFACT_DIR or tmp), no box-only path
 const results = [];
 const t = (name, ok) => { results.push(!!ok); console.log((ok ? 'PASS ' : 'FAIL ') + name); };
 
@@ -42,6 +42,9 @@ const mf = new Miniflare({
     CURRENCY: 'USD',
     PAYPAL_VERIFY_URL: 'http://127.0.0.1:9/',
     TOKEN_SECRET: 'v2-accept',
+    // Phase G: hermetic exchange rates. The worker's own FX_STUB hook replaces the live Frankfurter call, so this suite no longer
+    // needs internet access (offline it failed check 10 with "Les taux de change ne sont pas disponibles").
+    FX_STUB: JSON.stringify({ base: 'USD', date: new Date().toISOString().slice(0, 10), rates: { EUR: 0.86, GBP: 0.76, CAD: 1.38, AUD: 1.53, INR: 90.1, ZAR: 17.2, NGN: 1450, GHS: 12.1, KES: 129 } }),
   },
 });
 const apiPrefix = ['/account', '/doc', '/fx'];
@@ -77,7 +80,7 @@ const server = createServer(async (req, res) => {
   res.end(readFileSync(file));
 });
 await new Promise(resolve => server.listen(PORT, '127.0.0.1', resolve));
-const chrome = spawn('/opt/google/chrome/chrome', [
+const chrome = spawn(chromePath(), [
   '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
   '--remote-debugging-port=9352', '--remote-allow-origins=*',
   `--user-data-dir=/tmp/sc-v2-accept-${process.pid}`,
@@ -606,7 +609,7 @@ try {
     return { error: seen, count: document.getElementById('count').textContent, key: localStorage.getItem('sc_acct') };
   })()`);
   t('2 a rejected key is reported and does not become a free empty account', /not accepted/i.test(rejected.error) && rejected.key == null && !/first 3 documents are free/i.test(rejected.count));
-  browserNote = 'headless /opt/google/chrome/chrome clicked the local app at 1280x800 and 390x844';
+  browserNote = 'headless Chrome clicked the local app at 1280x800 and 390x844';
 } catch (error) {
   browserNote = 'browser check failed: ' + (error && error.stack ? error.stack.split('\n')[0] : error);
   t('browser harness (' + browserNote + ')', false);

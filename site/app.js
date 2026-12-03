@@ -187,10 +187,12 @@ function hist(docs,fresh){fresh=fresh||[];const L=$('history');L.textContent='';
   const nextKey={draft:'list.next.draft',pending:'list.next.pending',signed:'list.next.signed',declined:'list.next.declined',cancelled:'list.next.cancelled',confirming:'list.next.confirming'}[d.status];
   if(nextKey){const np=document.createElement('p');np.className='small';np.textContent=window.scT?scT(nextKey):'';c.appendChild(np);}
   if(d.status==='declined'&&d.declineReason){const q=document.createElement('blockquote');q.className='reason';q.textContent='Their reason: “'+d.declineReason+'”';c.appendChild(q)}
+  if(d.awaitingApproval){const ap=document.createElement('p');ap.className='small warnx';ap.dataset.awaiting='1';ap.textContent=window.scT?scT('approve.badge'):'Waiting for your approval: they proposed a change.';c.appendChild(ap)}
   const left=d.expires?(new Date(d.expires)-Date.now())/864e5:99;
   if(d.status==='pending'&&left<3){const w=document.createElement('p');w.className='small warnx';w.textContent=`⚠️ The signing link expires in ${Math.max(0,Math.ceil(left))} day(s).`;c.appendChild(w)}
   const btn=(t,f,g)=>{const x=document.createElement('button');x.type='button';x.className='btn sm'+(g?' ghost':'');x.textContent=t;x.addEventListener('click',f);c.appendChild(x);c.appendChild(document.createTextNode(' '))};
   if(d.status!=='cancelled')btn(d.status==='signed'?'Download PDF':'Download draft',()=>dl(d.id),d.status!=='signed');
+  if(d.awaitingApproval)btn(window.scT?scT('approve.review'):'Review and approve',()=>showDetail(d));
   if(d.status==='pending'&&lk[d.id])btn(left<3?'Send reminder':'Share link again',()=>showShare(lk[d.id],d.client,d.id,left<3),1);
   if(d.status==='draft')btn(window.scT?scT('draft.edit'):'Edit draft',()=>editDraft(d),1);
   if(d.fields)btn(d.status==='declined'?'Revise & resend':'Duplicate',()=>dup(d),1);
@@ -234,10 +236,38 @@ async function showDetail(d){const box=$('detail');if(!box)return;box.hidden=fal
    if(cmp.ok&&Array.isArray(cmp.sideBySide)&&cmp.sideBySide.length){renderSideBySide(box,cmp)}
    trail.appendChild(box);}
  }
- $('detailBody').appendChild(trail)}
+ $('detailBody').appendChild(trail);
+ if(j.status==='pending'&&needsOwnerApproval(histRes))renderOwnerApproval(trail,d,histRes)}
 if($('detailClose'))$('detailClose').addEventListener('click',()=>{$('detail').hidden=true;$('history').hidden=false});
 if($('nextPage'))$('nextPage').addEventListener('click',()=>{const c=$('nextPage').dataset.cursor;if(!c)return;pageCursors=pageCursors.slice(0,pageIndex+1);pageCursors.push(c);pageIndex++;refresh(c)});
 if($('prevPage'))$('prevPage').addEventListener('click',()=>{if(pageIndex<1)return;pageIndex--;refresh(pageCursors[pageIndex]||undefined)});
+// Phase G (GAP-INT-2): owner approval of an invited person's counter-proposal (POST /doc/accept).
+// Shown only to the signed-in owner, only while the document is pending, and only when the CURRENT version was proposed by the
+// invited person and has not been approved yet. The server enforces the rules (current hash only, owner only, signature required);
+// this UI just sends the hash it just read, with a drawn or typed signature. All text uses textContent; nothing is auto-approved.
+function needsOwnerApproval(hres){if(!hres||!hres.ok||!hres.hash||!Array.isArray(hres.history))return false;const rows=hres.history.filter(v=>v&&v.hash===hres.hash);const last=rows[rows.length-1];return !!last&&last.by==='invitee'&&last.action==='counter'}
+function renderOwnerApproval(trail,d,hres){const T=(k,v,f)=>window.scT?scT(k,v):f;const n=hres.version||1;const name=(d.fields&&d.fields.client)||d.client||T('sign.who.invitee',null,'the invited person');
+ const sec=document.createElement('section');sec.id='detailApprove';sec.setAttribute('aria-labelledby','approveTitle');sec.dataset.hash=hres.hash;
+ const h3=document.createElement('h3');h3.id='approveTitle';h3.textContent=T('approve.title',null,'This change needs your approval');sec.appendChild(h3);
+ const p=document.createElement('p');p.className='small';p.id='approveExplain';p.textContent=T('approve.explain',{name,n},name+' proposed version '+n+'. Read what changed above. They cannot sign until you approve this exact version.');sec.appendChild(p);
+ const lab=document.createElement('label');lab.htmlFor='approveAgree';const cb=document.createElement('input');cb.type='checkbox';cb.id='approveAgree';const sp=document.createElement('span');sp.textContent=' '+T('approve.agree',{n},'I have read version '+n+' and I approve it.');lab.append(cb,sp);sec.appendChild(lab);
+ const sh=document.createElement('h4');sh.textContent=T('approve.sig',null,'Your signature');sec.appendChild(sh);
+ const cv=document.createElement('canvas');cv.id='sigApprove';cv.className='sig';cv.width=600;cv.height=200;cv.setAttribute('aria-label',T('approve.sig',null,'Your signature'));sec.appendChild(cv);
+ const row=document.createElement('p');const clr=document.createElement('button');clr.type='button';clr.className='btn secondary';clr.id='clearApprove';clr.textContent=T('approve.clear',null,'Clear');
+ const typ=document.createElement('button');typ.type='button';typ.className='btn secondary';typ.id='typeApprove';typ.textContent=T('approve.type',null,'Type my name instead');row.append(clr,document.createTextNode(' '),typ);sec.appendChild(row);
+ const go=document.createElement('button');go.type='button';go.className='btn';go.id='approveBtn';go.textContent=T('approve.button',null,'Approve this version');sec.appendChild(go);
+ const msg=document.createElement('p');msg.id='approveMsg';msg.className='ferr';msg.setAttribute('role','alert');sec.appendChild(msg);
+ trail.appendChild(sec);
+ const P=pad('sigApprove','clearApprove','typeApprove',()=>String((d.fields&&d.fields.biz)||'').trim());
+ go.addEventListener('click',async()=>{msg.className='ferr';msg.textContent='';
+  if(!cb.checked){msg.textContent=T('approve.needAgree',null,'Tick the box to confirm you read this version.');return}
+  if(!P.signed){msg.textContent=T('approve.needSig',null,'Sign first, then approve.');return}
+  go.disabled=true;
+  try{const r=await api('/doc/accept',{method:'POST',body:JSON.stringify({d:d.id,hash:hres.hash,sig:P.url()})});
+   if(r.ok){toast(T('approve.done',{n},'Approved. They can now sign version '+n+'.'),7000);await refresh();showDetail(d);return}
+   msg.textContent=r._s===409?T('approve.stale',null,'This version changed. Reload it, read the new version, then approve.'):r._s===401?T('pdf.auth',null,'This account key was not accepted.'):r._s===404?T('delete.already',null,'That document is already gone.'):r._s===503?T('approve.down',null,'We cannot confirm this right now. Nothing was approved.'):r._s===429?T('approve.wait',null,'Too many requests. Wait a minute and try again.'):T('approve.error',null,'Could not approve. Nothing was changed.');
+  }catch(e){msg.textContent=T('approve.error',null,'Could not approve. Nothing was changed.')}
+  finally{go.disabled=false}})}
 // R12 rendered side-by-side comparison of two stored versions. Read-only; textContent only (no HTML from data).
 function renderSideBySide(box,cmp){const T=(k,v,f)=>window.scT?scT(k,v):f;const wrap=document.createElement('div');wrap.id='detailSideBySide';wrap.className='side-by-side';
  const h4=document.createElement('h4');h4.textContent=T('compare.sideTitle',null,'Side by side');wrap.appendChild(h4);

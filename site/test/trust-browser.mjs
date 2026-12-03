@@ -6,14 +6,14 @@ import { spawn } from 'node:child_process';
 import { chdir } from 'node:process';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
+import { artifactDir, chromePath } from '../../scripts/browser-env.mjs';
 const { Miniflare } = require('../../worker/node_modules/miniflare');
 
 const PORT = 8766;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const site = new URL('..', import.meta.url).pathname;
 const root = new URL('../..', import.meta.url).pathname;
-const art = '/opt/cursor/artifacts';
-mkdirSync(art, { recursive: true });
+const art = artifactDir(); // Phase G: portable (SC_ARTIFACT_DIR or tmp), no box-only path
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
 chdir(join(root, 'worker'));
 const mf = new Miniflare({
@@ -59,7 +59,7 @@ const server = createServer(async (req, res) => {
   res.end(readFileSync(file));
 });
 await new Promise(r => server.listen(PORT, '127.0.0.1', r));
-const chrome = spawn('google-chrome', [
+const chrome = spawn(chromePath(), [
   '--headless=new', '--remote-debugging-port=9333', '--remote-allow-origins=*', '--user-data-dir=/tmp/sc-trust-cdp',
   '--no-sandbox', '--disable-gpu', '--no-first-run',
   '--host-resolver-rules=MAP api.frankfurter.app ~NOTFOUND, MAP www.paypal.com ~NOTFOUND',

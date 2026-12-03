@@ -8,13 +8,14 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { Miniflare } = require('../../worker/node_modules/miniflare');
+import { artifactDir, chromePath } from '../../scripts/browser-env.mjs';
 
 const PORT = 8765;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const site = new URL('..', import.meta.url).pathname;
 const root = new URL('../..', import.meta.url).pathname;
 // GAP-A5-5: the artifact directory was hardcoded to a box-only path. SC_ARTIFACT_DIR overrides it; an unwritable default falls back to /tmp.
-let art = process.env.SC_ARTIFACT_DIR || '/opt/cursor/artifacts';
+let art = artifactDir();
 const shots = '/tmp/m4-shots';
 try { mkdirSync(art, { recursive: true }); } catch { art = '/tmp/m4-artifacts'; mkdirSync(art, { recursive: true }); }
 mkdirSync(shots, { recursive: true });
@@ -73,7 +74,7 @@ const server = createServer(async (req, res) => {
 });
 await new Promise(r => server.listen(PORT, '127.0.0.1', r));
 
-const chrome = spawn('google-chrome', [
+const chrome = spawn(chromePath(), [
   '--headless=new', '--remote-debugging-port=9222', '--remote-allow-origins=*', `--user-data-dir=/tmp/sc-m4-cdp-${process.pid}`,
   '--no-sandbox', '--disable-gpu', '--no-first-run',
   '--host-resolver-rules=MAP www.paypal.com ~NOTFOUND, MAP www.paypalobjects.com ~NOTFOUND, MAP ipnpb.paypal.com ~NOTFOUND, MAP api-m.paypal.com ~NOTFOUND, MAP signedchange-unlock.signedchange.workers.dev ~NOTFOUND, MAP www.googletagmanager.com ~NOTFOUND, MAP www.google-analytics.com ~NOTFOUND',

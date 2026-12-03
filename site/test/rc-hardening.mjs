@@ -8,11 +8,11 @@ import { createRequire } from 'node:module';
 import vm from 'node:vm';
 
 const require = createRequire(import.meta.url);
+import { artifactDir, chromePath } from '../../scripts/browser-env.mjs';
 const { Miniflare } = require('../../worker/node_modules/miniflare');
 const site = new URL('..', import.meta.url).pathname;
 const root = new URL('../..', import.meta.url).pathname;
-const art = '/opt/cursor/artifacts';
-mkdirSync(art, { recursive: true });
+const art = artifactDir(); // Phase G: portable (SC_ARTIFACT_DIR or tmp), no box-only path
 const results = [];
 const t = (name, ok) => { results.push(!!ok); console.log((ok ? 'PASS ' : 'FAIL ') + name); };
 
@@ -69,7 +69,7 @@ const server = createServer(async (req, res) => {
 });
 await new Promise(resolve => server.listen(PORT, '127.0.0.1', resolve));
 
-const chrome = spawn('/opt/google/chrome/chrome', [
+const chrome = spawn(chromePath(), [
   '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
   '--remote-debugging-port=9348', '--remote-allow-origins=*',
   '--user-data-dir=/tmp/sc-rc-chrome-' + process.pid,
@@ -223,7 +223,7 @@ try {
   t('11 sign screen does not overflow at 390px', await overflow());
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await shot('v2-rc-sign-desktop-fr.png', 1280, 800);
-  browserNote = 'headless /opt/google/chrome/chrome rendered the local app at 1280x800 and 390x844; PayPal and analytics hosts were pinned to 127.0.0.1';
+  browserNote = 'headless Chrome rendered the local app at 1280x800 and 390x844; PayPal and analytics hosts were pinned to 127.0.0.1';
 } catch (error) {
   browserNote = 'browser check failed: ' + error.message;
   t('browser harness (' + error.message + ')', false);
