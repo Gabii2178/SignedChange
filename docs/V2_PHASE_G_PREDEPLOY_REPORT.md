@@ -124,7 +124,7 @@ Production Worker `signedchange-unlock` was read for metadata only (migration ta
 
 ## G7 — Pre-deployment evidence
 
-**Verified branch/HEAD:** `Gabii2178-patch-1` @ `a2fbf6dea9640a610fe6659ab237db23de308941` (= origin tip). **Phase G has no commit SHA** — nothing was committed; do not quote any SHA for Phase G. A commit would have parent `a2fbf6d`.
+**Verified branch/HEAD at the time of this report:** `Gabii2178-patch-1` @ `a2fbf6dea9640a610fe6659ab237db23de308941`. The Phase G work was later committed on this branch as `183a21a` (worker, preview guard, CI and review docs), `81d46af` (owner approval UI, French strings and browser tests) and `61c464b` (m4 contact-sheet / shared-IP isolation). This report itself was first committed as `0cd3bc4`.
 
 **Phase G change set (unstaged):** **28 paths: 21 modified + 7 new** (25 code/test/CI paths — 25 files changed, 628 insertions(+), 66 deletions(-) — plus 3 new docs: this report, the proposals, the French email review). Applied on top of a2fbf6d, the branch would differ from the baseline 5c7b875 in **129 distinct paths** (the 116 integration paths plus 13 paths not touched by integration). Exact file list and sha256: `phase-g-manifest.sha256`.
 
