@@ -194,7 +194,7 @@ None of these fixes rewrites `doc.acct`, `life.owner`, `signHash`, `viewHash`, f
 
 ## Integrator note (Phase 1 closure, 6 Dec 2026, WAT)
 
-Added by the closure integrator (Grok Bot). The author's text is unchanged except that absolute box paths were replaced with placeholders. Closure commit SHA TBD. Evidence: Tested locally only. No S0 inventory or production read was run.
+Added by the closure integrator (Grok Bot). The author's text is unchanged except that absolute box paths were replaced with placeholders. Closure commit `00264a1` (CI run 47702507158 failed on two test-stability issues; the follow-up commit is the final candidate and its CI is pending, see the final test report). Evidence: Tested locally only. No S0 inventory or production read was run.
 
 | Defect / item | Outcome | Evidence |
 |---|---|---|
@@ -208,4 +208,4 @@ Added by the closure integrator (Grok Bot). The author's text is unchanged excep
 | §5 stale claims in the migration design | **Corrected** with a closure banner at the top of `V2_PHASE1_MIGRATION_AND_RECOVERY_DESIGN.md` and the moved line references | — |
 | O-1 S0 inventory, O-2..O-7 | Deferred to owner (under D1, D7, D5, D8, D9, D2/D3, D6) | OWNER_DECISIONS |
 
-Disputed: none. The final inspector review, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is pending.
+Disputed: none. The final inspector review of `00264a1`, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is delivered: PASS WITH CONDITIONS.

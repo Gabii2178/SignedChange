@@ -7,15 +7,15 @@ The "Phase 1 integration" sections below were written before the push. The closu
 | Evidence axis | State at the time of this correction |
 |---|---|
 | Local tests, ee8607f | 53/53 suites, 1638 counted checks, 0 fail on Node 22.23.5 and 24.22.1 (SC Admin, `docs/V2_PHASE1_FINAL_TEST_REPORT.md`) |
-| Local tests, closure candidate | See the integrator section of `docs/V2_PHASE1_FINAL_TEST_REPORT.md` (Node 22 and 24, all six groups) |
-| GitHub Actions | ee8607f: run 47600768734 (`preview-guard` workflow; jobs `preview-guard`, `local-suites (22)`, `local-suites (24)`), conclusion success. Closure commit: **pending** |
+| Local tests, closure candidate and CI-stability follow-up | 54/54 suites on Node 22.23.5 and 24.22.1 (1667 counted checks at the closure candidate; 1668 after the follow-up, +1 deterministic SEC-05 check). See the integrator section and the "CI follow-up" section of `docs/V2_PHASE1_FINAL_TEST_REPORT.md` |
+| GitHub Actions | ee8607f: run 47600768734 (`preview-guard` workflow; jobs `preview-guard`, `local-suites (22)`, `local-suites (24)`), conclusion success. Closure commit `00264a12ba2434e271684d2a9a3b33ffcf03b2bf`: run 47702507158 (`preview-guard` workflow) **FAILED**: `preview-guard` job ok; `local-suites (22)` failed `phase1-security` SEC-05 (timing); `local-suites (24)` failed `fr-render` (fixed-sleep race). Both were test-stability failures, not code regressions (see `docs/V2_PHASE1_FINAL_TEST_REPORT.md`, "CI follow-up"). The follow-up commit "Phase 1 closure: CI stability fix and SHA references" is the **final candidate**; its CI run is recorded in the final report and is **pending** here |
 | Mocked OAuth | Fixture IdP and mocked Google token endpoint, local Miniflare only: tested locally |
 | Real Google | **NOT performed** |
 | Real browser | Local headless Chrome against local Miniflare only (e.g. `site/test/oauth-handoff-browser.mjs`). No real-browser run against a deployed site |
 | Preview deploy | **NOT performed** |
 | Owner acceptance | **NOT given** |
 
-Closure candidate code changes (commit SHA TBD; details in the "Integrator note" of each closure report):
+Closure code changes (commit `00264a1`; CI failed on test stability, fixed in the follow-up commit; details in the "Integrator note" of each closure report):
 - OAuth `start` and `callback` use one origin predicate, `isOAuthOriginAllowed`, so `start` no longer accepts any `*.workers.dev` host (L3/C1). A split-origin deployment must list the Worker origin in `OAUTH_ALLOWED_ORIGINS`.
 - The SEC-30 cold auto-link is audited as `oauth-autolink` (with `passwordCleared`), and a signed-in link as `oauth-link`.
 - `ownsData` also reads the durable `used:<id>` counter and fails closed (DEF-1 / F4 / MIG-03).
@@ -23,7 +23,7 @@ Closure candidate code changes (commit SHA TBD; details in the "Integrator note"
 - Verify and reset tokens are spent atomically on the existing `GIFT_LOCK` DO before use (SEC-14).
 - `eraseDoc` pages through `adoc:` (DEF-7).
 - New suite: `worker/test/phase1-closure-regressions.mjs` (29 checks; 14 fail against ee8607f).
-Owner decisions (B1, O1, D1-D9, L1) are in `docs/V2_PHASE1_OWNER_DECISIONS.md`, all **Awaiting owner**. The final inspector review, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is **pending**.
+Owner decisions (B1, O1, D1-D9, L1) are in `docs/V2_PHASE1_OWNER_DECISIONS.md`, all **Awaiting owner**. The final inspector review of `00264a1`, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is delivered: PASS WITH CONDITIONS.
 
 There is no `site/done.js` file. "done.js" in Phase 1 documents means the Worker route `GET /account/oauth/done.js`, served from the `DONE_JS` constant in `worker/src/oauth.js` (`doneScript`). The S2-F1 client half is in `site/app.js`.
 
@@ -328,7 +328,7 @@ Base `f4f1231a2a7de947cabd158c2993507e8b65ed32` (confirmed with `git ls-remote`)
 
 ## 11. Phase 1 closure (owner prompt t350u, 6 Dec 2026, WAT)
 
-The base is `ee8607f6f0035a32cc0d57da7c223b4846a6221e`, pushed to `Gabii2178-patch-1`. GitHub Actions run 47600768734 passed on it (3 jobs: `preview-guard`, `local-suites (22)`, `local-suites (24)`). This supersedes the §10 row "Push / deploy / Phase 2: NOT STARTED": the **push** is done. Deploy and Phase 2 are still NOT STARTED. The closure commit SHA is TBD until it is pushed. Nothing below is deployed, run against real Google, or accepted by the owner.
+The base is `ee8607f6f0035a32cc0d57da7c223b4846a6221e`, pushed to `Gabii2178-patch-1`. GitHub Actions run 47600768734 passed on it (3 jobs: `preview-guard`, `local-suites (22)`, `local-suites (24)`). This supersedes the §10 row "Push / deploy / Phase 2: NOT STARTED": the **push** is done. Deploy and Phase 2 are still NOT STARTED. The closure commit is `00264a1` (CI run 47702507158 failed on test stability; follow-up commit is the final candidate, CI pending). Nothing below is deployed, run against real Google, or accepted by the owner.
 
 | Item | Bot | Status (evidence label) | Evidence | Next |
 |---|---|---|---|---|
@@ -340,5 +340,7 @@ The base is `ee8607f6f0035a32cc0d57da7c223b4846a6221e`, pushed to `Gabii2178-pat
 | Closure code fixes: L3 one origin predicate; SEC-30 audit rows; `ownsData` + `used:`; /64 new-account cap; `noteAuthFailure` on the shared limiter; SEC-14 atomic token spend; DEF-7 `eraseDoc` paging | integrator | **Implemented, Tested locally** (Node 22.23.5 and 24.22.1). Not in CI yet, not re-reviewed | `worker/test/phase1-closure-regressions.mjs` (29 checks; 14 fail against ee8607f) | CI on the closure commit; final inspector review |
 | Owner decisions B1, O1, D1-D9, L1 | integrator | Documented, **Awaiting owner** | `docs/V2_PHASE1_OWNER_DECISIONS.md` | Owner |
 | Stale-document corrections (six documents) | integrator | Integrated (documents) | closure banners at the top of each | — |
-| Final inspector review | SC Inspector | **Pending** | `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md` (not yet written) | — |
+| Final inspector review of `00264a1` | SC Inspector | Delivered: **PASS WITH CONDITIONS** (report only; not owner acceptance) | `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md` | Owner decisions, FI-3 config, CI on the final commit |
+| CI on closure commit `00264a1` | GitHub Actions | run 47702507158 **FAILED**: `local-suites (22)` SEC-05 timing flake, `local-suites (24)` fr-render fixed-sleep race; `preview-guard` passed. No code regression found | `docs/V2_PHASE1_FINAL_TEST_REPORT.md` (CI follow-up) | — |
+| CI stability fix (test files only) and doc corrections | integrator | Implemented, Tested locally (Node 22 and 24: 54/54 suites, 1668 checks). **CI on this follow-up commit: pending** | `worker/test/phase1-security.mjs`, `site/test/fr-render.mjs` | CI run on the pushed commit |
 | Deploy (preview or production), Phase 2 | — | NOT STARTED (by instruction) | — | Separate owner approval |

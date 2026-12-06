@@ -7,15 +7,15 @@ This report describes the integration candidate as it was before it was pushed. 
 | Evidence axis | State at the time of this correction |
 |---|---|
 | Local tests, ee8607f | 53/53 suites, 1638 counted checks, 0 fail on Node 22.23.5 and 24.22.1 (SC Admin, `docs/V2_PHASE1_FINAL_TEST_REPORT.md`) |
-| Local tests, closure candidate | See the integrator section of `docs/V2_PHASE1_FINAL_TEST_REPORT.md` (Node 22 and 24, all six groups) |
-| GitHub Actions | ee8607f: run 47600768734 (`preview-guard` workflow; jobs `preview-guard`, `local-suites (22)`, `local-suites (24)`), conclusion success. Closure commit: **pending** |
+| Local tests, closure candidate and CI-stability follow-up | 54/54 suites on Node 22.23.5 and 24.22.1 (1667 counted checks at the closure candidate; 1668 after the follow-up, +1 deterministic SEC-05 check). See the integrator section and the "CI follow-up" section of `docs/V2_PHASE1_FINAL_TEST_REPORT.md` |
+| GitHub Actions | ee8607f: run 47600768734 (`preview-guard` workflow; jobs `preview-guard`, `local-suites (22)`, `local-suites (24)`), conclusion success. Closure commit `00264a12ba2434e271684d2a9a3b33ffcf03b2bf`: run 47702507158 (`preview-guard` workflow) **FAILED**: `preview-guard` job ok; `local-suites (22)` failed `phase1-security` SEC-05 (timing); `local-suites (24)` failed `fr-render` (fixed-sleep race). Both were test-stability failures, not code regressions (see `docs/V2_PHASE1_FINAL_TEST_REPORT.md`, "CI follow-up"). The follow-up commit "Phase 1 closure: CI stability fix and SHA references" is the **final candidate**; its CI run is recorded in the final report and is **pending** here |
 | Mocked OAuth | Fixture IdP and mocked Google token endpoint, local Miniflare only: tested locally |
 | Real Google | **NOT performed** |
 | Real browser | Local headless Chrome against local Miniflare only (e.g. `site/test/oauth-handoff-browser.mjs`). No real-browser run against a deployed site |
 | Preview deploy | **NOT performed** |
 | Owner acceptance | **NOT given** |
 
-Closure candidate code changes (commit SHA TBD; details in the "Integrator note" of each closure report):
+Closure code changes (commit `00264a1`; CI failed on test stability, fixed in the follow-up commit; details in the "Integrator note" of each closure report):
 - OAuth `start` and `callback` use one origin predicate, `isOAuthOriginAllowed`, so `start` no longer accepts any `*.workers.dev` host (L3/C1). A split-origin deployment must list the Worker origin in `OAUTH_ALLOWED_ORIGINS`.
 - The SEC-30 cold auto-link is audited as `oauth-autolink` (with `passwordCleared`), and a signed-in link as `oauth-link`.
 - `ownsData` also reads the durable `used:<id>` counter and fails closed (DEF-1 / F4 / MIG-03).
@@ -23,7 +23,7 @@ Closure candidate code changes (commit SHA TBD; details in the "Integrator note"
 - Verify and reset tokens are spent atomically on the existing `GIFT_LOCK` DO before use (SEC-14).
 - `eraseDoc` pages through `adoc:` (DEF-7).
 - New suite: `worker/test/phase1-closure-regressions.mjs` (29 checks; 14 fail against ee8607f).
-Owner decisions (B1, O1, D1-D9, L1) are in `docs/V2_PHASE1_OWNER_DECISIONS.md`, all **Awaiting owner**. The final inspector review, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is **pending**.
+Owner decisions (B1, O1, D1-D9, L1) are in `docs/V2_PHASE1_OWNER_DECISIONS.md`, all **Awaiting owner**. The final inspector review of `00264a1`, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is delivered: PASS WITH CONDITIONS.
 
 There is no `site/done.js` file. "done.js" in Phase 1 documents means the Worker route `GET /account/oauth/done.js`, served from the `DONE_JS` constant in `worker/src/oauth.js` (`doneScript`). The S2-F1 client half is in `site/app.js`.
 
@@ -44,7 +44,7 @@ Evidence labels (t339u §7): **Inspected** · **Implemented** · **Tested locall
 - Clean integration worktree `/workspace/p1-integration` created from `Gabii2178-patch-1` at `f4f1231a2a7de947cabd158c2993507e8b65ed32` (confirmed with `git ls-remote` before starting).
 - Integrated, in the coordinator's order: SC Gatekeeper `auth-session.patch` (incl. flagged `site/app.js`, reviewed and hardened); SC Admin `ratelimit-api.patch` with its three FLAGGED diffs; Gatekeeper's FLAGGED `docs.js` SEC-27 diff plus its test proposal as a real test; SC Messenger `testing.patch` with all four Phase 1 suites registered in `scripts/test-all.mjs`.
 - All four Messenger suites pass in the candidate (one test block adapted to the MIG-01 interim, see §11). None was dropped.
-- Docs: Scout's revised security review (annotated with the final status of each finding), Agreements' revised migration design (with the MIG-01 interim 409 note), this consolidated report, API/security contract, delivery ledger, gap register, Inspector stage-1 report with a Stage 2 PENDING section.
+- Docs: Scout's revised security review (annotated with the final status of each finding), Agreements' revised migration design (with the MIG-01 interim 409 note), this consolidated report, API/security contract, delivery ledger, gap register, Inspector stage-1 report (its Stage 2 section was added later).
 - Fast groups and browser group run on Node 24.22.1 and Node 22.23.5 (§8, §9). Logs: `/workspace/signedchange-reports/phase1-team/integration/` (round 1 in `round1/`).
 - **Step 6 (after Inspector stage 2, PASS WITH CONDITIONS):** S2-F1 fixed (tab-scoped marker cleared on every load and on the same-origin path, plus a one-time value; new browser test). S2-F2 recorded as owner decision O1 and gap GAP-REC-OAUTH-1, recovery policy unchanged. SEC-07 browser check (F2) and `ownsData` (F4) kept open with owners. Fast and browser groups rerun on both Nodes (§8). Label for the fix: **Implemented / Tested locally, not re-reviewed**.
 
@@ -80,7 +80,7 @@ No new commit exists. Final state at the time of writing: **integration candidat
 | Minibot 3 Rate Limit & API Security | SC Admin | Limit inventory, shared-limiter assessment, H1/H2/M1-M3/L1, SEC-28, DEF-1, DEF-2, Retry-After, Ops review | Delivered; Implemented, Tested locally; integrated. M4, L2-L5 not done | `worker/src/ratelimit.js` (new), `worker/src/request-guard.js` (new), `worker/src/ops/auth.js`, `worker/src/index.js` (flagged), `worker/src/docs.js` (flagged), `scripts/test-all.mjs` (flagged), `worker/test/ratelimit-shared.mjs` (new) |
 | Minibot 4 Migration & Recovery | SC Agreements | Migration, recovery and B5 design revision 2 (MIG-01..06, invariants I1-I8, stages S0-S7, D1-D9) | Delivered; Inspected (design only). Integrated (replaced) | `docs/V2_PHASE1_MIGRATION_AND_RECOVERY_DESIGN.md` |
 | Minibot 5 Testing & Regression | SC Messenger | Independent test matrix on f4f1231 (both Nodes); gap suite; expected-failure regressions; defect reproductions | Delivered; Tested locally; integrated and registered | `worker/test/phase1-testing-gaps.mjs`, `phase1-claim-oauth-regressions.mjs`, `phase1-session-race-regressions.mjs`, `phase1-testing-defects.mjs` (all new), `scripts/test-all.mjs` |
-| Minibot 6 Independent Inspector | SC Inspector | Stage 1 review of f4f1231; Stage 2 of the integrated candidate | Stage 1 delivered (Independently reviewed: f4f1231 only). **Stage 2 PENDING** | `docs/V2_PHASE1_INSPECTOR_REPORT.md` (stage 1 copy + Stage 2 PENDING) |
+| Minibot 6 Independent Inspector | SC Inspector | Stage 1 review of f4f1231; Stage 2 of the integrated candidate | Stage 1 delivered (Independently reviewed: f4f1231 only). Stage 2 delivered later (PASS WITH CONDITIONS; closure correction: it is no longer pending). Final review of the closure commit `00264a1`: PASS WITH CONDITIONS | `docs/V2_PHASE1_INSPECTOR_REPORT.md` (Stage 1 and Stage 2) and `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md` (final review) |
 | Coordinator / integrator | Grok Bot | Integration, conflict resolution, consolidated docs, test matrix | Done; pushed as ee8607f (closure correction) | integration edits listed in §4 and §11 |
 
 ## 4. Actual files changed by each bot (as integrated)

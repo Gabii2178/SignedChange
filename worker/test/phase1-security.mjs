@@ -1,7 +1,11 @@
 // Phase 1 security regression tests (SEC-01 .. SEC-08). Local Miniflare only: no network, no real
 // provider, no real email (MAIL_TRANSPORT=fake on host "w").
 import { Miniflare } from 'miniflare';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { buildSync } from 'esbuild';
 import { BIND_COOKIE, bindCookieHeader, readBindCookie, sameDigest } from '../src/oauth-bind.mjs';
 import { MockAgent } from 'undici';
 
@@ -96,13 +100,48 @@ const renewed = JSON.parse(await kv.get('sess:' + nid));
 t('SEC-03 sliding renewal is capped at 90 days from creation (' + nearMe.status + ')', nearMe.status === 200 && renewed.exp <= born + 90 * 86400e3 + 1000);
 
 // ---- SEC-05: unknown email costs the same password work as a wrong password ----
+// CI-stability fix (closure follow-up): the old check compared 4 un-warmed wall-clock samples, and the first
+// "known" sample paid the Worker and Durable Object cold start, so a loaded shared runner could fail it
+// (CI run 47702507158: known 147 ms vs unknown 28 ms) although the dummy hash was still running.
+// 1. Deterministic proof (primary): count PBKDF2 deriveBits calls made by the real login handler, bundled from
+//    src/accounts.js, for a known wrong password and for an unknown email. They must be equal and non-zero.
+// 2. Timing (secondary, same threshold): warm up first, interleave the two kinds, compare MEDIANS of 7 samples.
 const timeIt = async body => { const t0 = performance.now(); await req('/account/login', { method: 'POST', body: JSON.stringify(body), ip: freshIp() }); return performance.now() - t0; };
-let known = 0, unknown = 0;
-for (let i = 0; i < 4; i++) { known += await timeIt({ email: 'owner1@example.com', password: 'wrong password xx' }); unknown += await timeIt({ email: 'nobody' + i + '@example.com', password: 'wrong password xx' }); }
-const wrongBody = (await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'owner1@example.com', password: 'wrong password xx' }), ip: freshIp() }))).body;
+const median = a => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+// The per-email login limit is 10 per 15 min, so a dedicated verified account gets 1 warm-up + 7 samples + 1 body check = 9 attempts.
+await verifiedUser('sec05-known@example.com');
+await timeIt({ email: 'sec05-known@example.com', password: 'wrong password xx' }); await timeIt({ email: 'warm0@example.com', password: 'wrong password xx' });
+const knownT = [], unknownT = [];
+for (let i = 0; i < 7; i++) { unknownT.push(await timeIt({ email: 'nobody' + i + '@example.com', password: 'wrong password xx' })); knownT.push(await timeIt({ email: 'sec05-known@example.com', password: 'wrong password xx' })); }
+const known = median(knownT), unknown = median(unknownT);
+const wrongBody = (await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'sec05-known@example.com', password: 'wrong password xx' }), ip: freshIp() }))).body;
 const unknownBody = (await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'nobody@example.com', password: 'wrong password xx' }), ip: freshIp() }))).body;
 t('SEC-05 unknown and wrong-password logins share one answer', JSON.stringify(wrongBody) === JSON.stringify(unknownBody));
-t('SEC-05 unknown-email login does comparable hashing work (known ' + Math.round(known / 4) + ' ms, unknown ' + Math.round(unknown / 4) + ' ms)', unknown >= known * 0.5);
+{
+  const tmpDir = mkdtempSync(join(tmpdir(), 'sc-sec05-'));
+  buildSync({ entryPoints: [fileURLToPath(new URL('../src/accounts.js', import.meta.url))], bundle: true, format: 'esm', platform: 'node', outfile: join(tmpDir, 'accounts.bundle.mjs'), logLevel: 'error' });
+  const A = await import(pathToFileURL(join(tmpDir, 'accounts.bundle.mjs')).href);
+  rmSync(tmpDir, { recursive: true, force: true });
+  const hx = async v => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v)))].map(b => b.toString(16).padStart(2, '0')).join('');
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const store = new Map();
+  const knownEmail = 'known@example.com';
+  store.set('em:' + await hx('email-v1:' + knownEmail), 'acctK');
+  store.set('acct:acctK', JSON.stringify({ email: knownEmail, emailVerified: true, salt: btoa(String.fromCharCode(...salt)), ph: await A.hashPassword('right password 123', salt, A.PBKDF2_ITERATIONS), alg: A.HASH_ALG, iter: A.PBKDF2_ITERATIONS }));
+  const env = { PAYMENTS: { get: async (k, type) => { const v = store.get(k); return v == null ? null : type === 'json' ? JSON.parse(v) : v; }, put: async (k, v) => { store.set(k, String(v)); }, delete: async k => { store.delete(k); } } };
+  const rq = body => ({ headers: { get: () => null }, json: async () => body });
+  const orig = crypto.subtle.deriveBits.bind(crypto.subtle);
+  let derive = 0;
+  Object.defineProperty(crypto.subtle, 'deriveBits', { configurable: true, writable: true, value: (algo, ...rest) => { if (algo && algo.name === 'PBKDF2') derive++; return orig(algo, ...rest); } });
+  try {
+    const r1 = await A.login(rq({ email: knownEmail, password: 'wrong password xx' }), env, {});
+    const knownCalls = derive; derive = 0;
+    const r2 = await A.login(rq({ email: 'nobody-here@example.com', password: 'wrong password xx' }), env, {});
+    const unknownCalls = derive;
+    t('SEC-05 the unknown-email path runs the same number of PBKDF2 derivations as a known wrong password (' + knownCalls + ' vs ' + unknownCalls + ', both 401: ' + r1.status + '/' + r2.status + ')', knownCalls >= 1 && unknownCalls === knownCalls && r1.status === 401 && r2.status === 401);
+  } finally { Object.defineProperty(crypto.subtle, 'deriveBits', { configurable: true, writable: true, value: orig }); }
+}
+t('SEC-05 unknown-email login does comparable hashing work (median of 7 after warm-up: known ' + Math.round(known) + ' ms, unknown ' + Math.round(unknown) + ' ms)', unknown >= known * 0.5);
 
 // ---- SEC-06: a claim that would strand the signed-in account's own data is refused ----
 const legacy2 = (await J(await req('/account/new', { method: 'POST' }))).body;

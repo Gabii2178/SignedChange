@@ -149,7 +149,7 @@ This design is **not implemented and not run**.
 
 ## Integrator note (Phase 1 closure, 6 Dec 2026, WAT)
 
-Added by the closure integrator (Grok Bot). The author's text is unchanged except that absolute box paths were replaced with placeholders. Closure commit SHA TBD. Evidence: Tested locally only. There was no multi-isolate or real Cloudflare run.
+Added by the closure integrator (Grok Bot). The author's text is unchanged except that absolute box paths were replaced with placeholders. Closure commit `00264a1` (CI run 47702507158 failed on two test-stability issues; the follow-up commit is the final candidate and its CI is pending, see the final test report). Evidence: Tested locally only. There was no multi-isolate or real Cloudflare run.
 
 | Recommendation | Outcome | Evidence |
 |---|---|---|
@@ -159,4 +159,4 @@ Added by the closure integrator (Grok Bot). The author's text is unchanged excep
 | DOS-1, DOS-2, DOS-5 numbers and progressive design (section 5) | Deferred to owner (L1) | OWNER_DECISIONS L1 |
 | DOS-7 DO storage cleanup; `takeMailSlot` atomic | Deferred (proposed; DO class change) | OWNER_DECISIONS configuration items |
 
-Disputed: none on the facts. The only difference is the classification of DOS-3/DOS-4, which follows the closure brief. The final inspector review, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is pending.
+Disputed: none on the facts. The only difference is the classification of DOS-3/DOS-4, which follows the closure brief. The final inspector review of `00264a1`, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is delivered: PASS WITH CONDITIONS.

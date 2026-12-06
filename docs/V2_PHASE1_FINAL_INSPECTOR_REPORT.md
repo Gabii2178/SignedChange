@@ -1,0 +1,147 @@
+# SignedChange V2 — Phase 1 final Inspector report (closure)
+
+**Covers commit `00264a12ba2434e271684d2a9a3b33ffcf03b2bf`** on `Gabii2178-patch-1` (parent `ee8607f`). **The follow-up delta (final candidate SHA) is PENDING** and is not reviewed here.
+
+Prepared Sunday 6 December 2026, about 22:40 WAT (Africa/Lagos, UTC+1). Role: Minibot 6 / SC Inspector, report only. No code edits, commits, pushes, deploys, Cloudflare/PayPal/Gemini changes, emails or live accounts. **Nothing is ACCEPTED. No production readiness is claimed.**
+
+Evidence labels: **LOCAL** = I ran it in my own worktree `<box-scratch>/inspector` (detached at 00264a1, clean apart from a `worker/node_modules` symlink). **SOURCE** = code read. **CI (read-only)** = GitHub Actions run/job logs read through the read-only GitHub connector. Nothing here is **LIVE**: no preview or production check was made. Logs: `<box-path>`.
+
+This report does not repeat Stage 1 or Stage 2 (`docs/V2_PHASE1_INSPECTOR_REPORT.md`). It reviews only the closure delta `ee8607f..00264a1` and the S2-F1 fix (which landed in `ee8607f`).
+
+---
+
+## Verdict: PASS WITH CONDITIONS
+
+The seven closure fixes are real, small, wired into the request path, and covered by a new suite that fails on `ee8607f` (integrator: 15/29; I did not rerun that negative run). None of them changes account IDs, `doc.acct`, signing links, Lifetime/Pro records or V1 bearer keys. All suites pass locally on both Node versions. The two CI failures on 00264a1 are test-harness timing flakes, not product defects (assessment below). But a red CI run cannot be counted as "Tested in CI".
+
+**Conditions (before Phase 1 can be called closed):**
+
+1. **CI must be green** on the final candidate SHA. Either harden the SEC-05 timing check and `fr-render` waits, or show they pass on a rerun. Run 47702507158 is a failure and must not be cited as CI evidence.
+2. **Owner decisions B1 and O1 are still open.** With B1 option (a), as implemented, a cold Google sign-in clears the password and there is no way to set a first password. Under SEC-30 this is a recovery gap, but it is not a security hole.
+3. **Production split-origin OAuth now requires config:** `OAUTH_ALLOWED_ORIGINS` must list the Worker origin (L3). Without it, Google start fails closed (401). It was already broken at the callback before, so this is not a regression. It still needs the C2 pre-deploy check or the config to be in place before any production deploy.
+4. **F2 / S2-F3 (SEC-07 and split-origin hand-off in a real browser on a guarded preview) are still not verified LIVE.**
+5. **Stale doc lines must be corrected** (list in §6). They are not dangerous, but they contradict each other.
+
+No Critical or High finding.
+
+---
+
+## 1. Tests I ran (LOCAL, commit 00264a1)
+
+`scripts/test-all.mjs`. I ran the fast groups (`worker,payment-local,ops,preview,site`) under `unshare -rn` (loopback only). I ran the browser group (`--no-build`) with network, using local headless Chrome against local Miniflare. Node 24 = `/usr/local/bin/node` v24.22.1. Node 22 = `<node22>/bin/node` v22.23.5.
+
+| Group | Node 24.22.1 | Node 22.23.5 |
+|---|---|---|
+| Fast | **45/45 suites, 1230 pass, 0 fail** | **45/45 suites, 1230 pass, 0 fail** |
+| Browser | **9/9 suites, 437 pass, 0 fail** | First full run: **7/9, 407 pass, 0 assertion failures**. `trust-browser` and `phase-d-ui` exited 1 at start-up with `EADDRINUSE` on 127.0.0.1:8766 / :8796, a port collision with another process on this shared box, not a test failure. They were rerun alone in an isolated network namespace: **2/2, 34 pass**. Combined: **9/9, 437 pass, 0 fail**. |
+
+These match the integrator's closure table: 54 suites and 1667 checks per Node.
+
+New suite `phase1-closure-regressions`: 29/29 on both Nodes. `phase1-security` 41/41. `oauth-handoff-browser` 8/8 (both Nodes).
+
+**SEC-05 timing reruns** (`worker/test/phase1-security.mjs`, 5 runs per Node, `sec05-reruns.txt`): 10/10 PASS. Averages: known 16–19 ms vs unknown 17–23 ms on both Nodes. Unknown is never faster.
+
+**fr-render reruns** (Node 24, 3 runs, `fr-render-reruns.txt`): 3/3 PASS. It also passed in both full fast runs.
+
+The tests apply to the actual commit: the worktree is at `00264a1`, `worker/dist/worker.js` is rebuilt from `worker/src` by the fast run, and dependency manifests are unchanged since `ee8607f`.
+
+---
+
+## 2. CI run 47702507158 (CI, read-only)
+
+`preview-guard` workflow, head `00264a1`, conclusion **failure**. 2 of 3 jobs failed. Tails are saved as `ci-47702507158-failed-tails.txt`.
+
+- **`local-suites (22)`:** `phase1-security` 40/41. `FAIL SEC-05 unknown-email login does comparable hashing work (known 147 ms, unknown 28 ms)`. Everything else passed (44/45, 1229 pass, 1 fail).
+- **`local-suites (24)`:** `fr-render` 0/1. `FAIL light index.html en fr …`, meaning `document.lang` was still `en` while `localStorage.sc_lang` was already `fr`. Everything else passed (44/45, 1229 pass, 1 fail).
+
+**SEC-05 assessment: test flakiness, not an enumeration leak (SOURCE + LOCAL).**
+- In `accounts.js` `passwordOk`, an unknown email and a wrong password each do exactly one PBKDF2-SHA-256 at `ITER` (100,000). Unknown uses the `DUMMY` salt.
+- Both answers are the same generic 401 body (the test asserts this, and it passed on CI).
+- The per-email DO reservation (`guardLogin`) runs for both.
+- The failed sample has the *known* path slower. Four samples summed into one wall-clock figure (4 known: 588 ms total) means one cold-start/GC outlier on the shared runner trips the `unknown >= 0.5 × known` rule.
+- Locally the two paths are within a few ms in 10/10 runs.
+
+The test is too weak to prove or disprove a timing leak (n=4, mean, no warm-up, wall-clock including Miniflare dispatch). **Recommendation:** add a warm-up, interleave more samples, and compare medians. Keep it a LOCAL signal, not a gate. Severity: **Low (test quality)**.
+
+**fr-render assessment: test flakiness (SOURCE + LOCAL).**
+- `site/` is byte-identical between `ee8607f` and `00264a1` (`git diff --stat` empty), and the `ee8607f` CI run (47600768734) passed `fr-render`.
+- The harness uses fixed sleeps (300 ms after navigate, 80 ms after `scSetLang('fr')`). If the i18n script is not ready yet, or the switch takes more than 80 ms on a loaded runner, `lang` stays `en`.
+
+**Recommendation:** poll for `document.documentElement.lang==='fr'` with a timeout. Severity: **Low (test quality)**. This is not a product regression.
+
+---
+
+## 3. Re-review of the S2-F1 fix (SOURCE + LOCAL browser)
+
+- `site/app.js:403`: Google start creates an 18-byte random value `n` and stores `{t, n}` as `sc_oauth_pending` in `sessionStorage`. It then navigates to `…/start?return=…&n=…`. If it cannot create the marker, sign-in does not start.
+- `oauth.js:209–222`: `n` is validated (`[\w-]{16,64}`) and stored only in the server-side state row (`hn`). It is not sent to Google.
+- `oauth.js:148–152` + `DONE_JS` `:156`: `n` is echoed only as the fragment `#session=…&n=…` on the split-origin path. On the same-origin path, `done.js` now removes `sc_oauth_pending`.
+- `site/app.js:412–419`: `consumeOauthSession` reads **and removes** the marker on every page load. It accepts only `#session=v2s…&n=<same n>` and only within 10 minutes.
+
+**Result: S2-F1 is closed (Tested locally in real headless Chrome).** `oauth-handoff-browser` covers: cold tab, missing `n`, wrong `n`, spent marker, a later load clearing the marker, a single accepted hand-off, and replay after success.
+
+A login-CSRF attacker cannot learn the victim tab's `n`. An attacker's own flow carries the attacker's `n`, so the victim's tab refuses it. Residual: this has not been verified on a deployed split-origin layout (LIVE gap, condition 4).
+
+---
+
+## 4. The seven closure fixes (SOURCE + LOCAL), with customer-impact check
+
+| Fix | Where | Verified | Lock-out / ID / ownership / signing / Lifetime / V1 risk |
+|---|---|---|---|
+| Audit of cold auto-link and signed-in link | `oauth.js:400,419–421`; `accounts.js` `audit(…, detail)` | Rows carry only provider, `cold`, `passwordCleared`, `sessionsRevoked`. Test AUD checks that no email, subject or token is stored. | None. Write-only audit row, 365-day TTL, existing `aud:` prefix. |
+| `ownsData` also checks `used:<id>`, fails closed | `accounts.js` `ownsData`; `docs.js` `docsUsed` | An expired `adoc:` row no longer hides published documents. If the DO is unreadable, the claim is refused. | It can only *refuse a claim* (409, nothing moved). The session and legacy key keep working (OWN test). There is no write to `doc.acct` or signing links. Pro accounts are unchanged (`acct.pro` is checked first). |
+| `/account/new` cap keyed on IPv6 /64 | `index.js:265–268` | `clientKey`: IPv4 is unchanged (same hash as before), and IPv6 is grouped by /64. | Only affects *creating* new bearer accounts (5/day per /64). Existing accounts are untouched. `ipHash` used as signing evidence is unchanged. |
+| `noteAuthFailure` uses the shared limiter | `docs.js:148–158` | Same threshold (refused from the 9th failure in 60 s), /64 grouping, and overflow no longer clears every bucket. | Failures only. A valid credential is not counted. Same per-isolate scope as before. |
+| SEC-14 `spendOnce` via GIFT_LOCK | `docs.js` `spendOnce`; `accounts.js` `verify`/`reset` | Atomic `use` with limit 1 on `spent:<kind:hash>`. KV row deleted. If the DO cannot be reached, the request is refused. | Tokens issued before deploy still work once. If the DO is down, verify/reset fail temporarily (the user retries; nothing changes). No new binding. One small DO object per spent token. |
+| L3 single origin predicate `isOAuthOriginAllowed` | `oauth.js:106–108`, used at start and callback | Start no longer accepts arbitrary `*.workers.dev` or `WORKER_ORIGIN`. Tests L3 cover the fail-closed case and the listed-origin case. | **Config dependency** (condition 3). No origin is newly allowed. |
+| DEF-7 `eraseDoc` paging | `docs.js:803–813` | Follows the KV `list` cursor (up to 1000 pages) and deletes only the matching `:<id>` key. | Only affects documents the owner deletes. Other documents' index rows are not touched. |
+
+Boundaries (SOURCE): no wrangler/binding change. No `paypal*`, `billing*`, email-adapter, pricing, Lifetime or `site/` change in `ee8607f..00264a1`. Code paths changed: `worker/src/{accounts,docs,index,oauth}.js` plus tests and `test-all.mjs`.
+
+---
+
+## 5. Reassessment of earlier conditions
+
+| Item | Stage 2 | Now (00264a1) |
+|---|---|---|
+| S2-F1 hand-off guard | Low, open | **Closed** (Tested locally, real Chrome, local). LIVE not verified. |
+| S2-F2 / O1 Google-only recovery | Low, open | **Open by design: owner decision O1 pending.** `forgot` still needs `acct.ph` (`accounts.js` `forgot`). No change. |
+| SEC-30 / B1 | Implemented | **Behaviour unchanged** (cold link clears the password and revokes sessions). Now audited (`oauth-autolink` with `passwordCleared`/`sessionsRevoked`). Still a sound takeover defence. The recovery and UX cost is the owner's call (B1). Scout's recommended (b)+O1 is not implemented. |
+| F2 / S2-F3 SEC-07 real browser | Low, open | **Open** (needs an owner-approved preview deploy). |
+| F4 / S2-F4 `ownsData` | Low, open | **Largely resolved.** Published documents are now caught via `used:` even after `adoc:` expiry, and it fails closed. Residual: never-sent drafts whose `adoc:` row expired are not counted, and the claim race (D7) remains. Severity Info/Low. |
+| `*.workers.dev` residual | Info | **Closed by L3**, with a config dependency (condition 3). |
+| Stage 2 overall | PASS WITH CONDITIONS | Conditions 1 and the workers.dev info are resolved. 2–4 remain as above. A new CI condition is added. |
+
+---
+
+## 6. Stale or contradictory claims in the docs (SOURCE)
+
+1. `docs/V2_PHASE1_INSPECTOR_REPORT.md`, "Integrator response" table (≈ lines 318–330): S2-F4 is "Kept open … needs D7" and `isCallbackOriginAllowed` is "No change". Both are superseded by 00264a1 (`ownsData` + `used:`, L3). The function no longer exists.
+2. `docs/V2_GAP_REGISTER.md:491` says GAP-SEC29-WORKERS-DEV is "OPEN, accepted for now", while `:520` records it as Implemented / Tested locally. `:414` still says "SC Inspector independent review: PENDING" (Stage 1 and Stage 2 are done; the final review is this report).
+3. `docs/V2_PHASE1_IMPLEMENTATION_REPORT.md:83` still says Inspector "**Stage 2 PENDING**". Stage 2 was delivered (PASS WITH CONDITIONS).
+4. `docs/V2_PHASE1_FINAL_TEST_REPORT.md` closure note: "GitHub Actions on the closure commit: **pending**". It must now record run 47702507158 = **failure** (SEC-05 on Node 22, fr-render on Node 24). §5 CI "success" is for `ee8607f` only and must not be read as covering 00264a1.
+5. `docs/V2_PHASE1_SECURITY_REVIEW.md` mixes the f4f1231 snapshot (TESTED / NOT STARTED) with the closure annotation (Tested locally / Open). This is disclosed in `V2_PHASE1_SECURITY_CLOSURE_REVIEW.md` item 7. Acceptable, but the snapshot sections should be clearly marked historical.
+
+No document claims ACCEPTED, Deployed, Verified in the live preview, or production-ready for Phase 1. I found no false claim of CI success for 00264a1.
+
+---
+
+## 7. Findings (this review)
+
+- **FI-1 — Low (test quality).** `worker/test/phase1-security.mjs:99–105`. The SEC-05 timing check is flaky (n=4, mean, no warm-up). **Repro:** CI run 47702507158 job `local-suites (22)`. Locally it passes 10/10.
+- **FI-2 — Low (test quality).** `site/test/fr-render.mjs:61–64`. Fixed sleeps race the language switch. **Repro:** CI run 47702507158 job `local-suites (24)`. Locally it passes 3/3 + 2 full runs.
+- **FI-3 — Low (deploy config).** `worker/src/oauth.js:106–108`. Split-origin production needs the Worker origin in `OAUTH_ALLOWED_ORIGINS`, otherwise `start` returns 401. **Repro:** `phase1-closure-regressions` L3 "without OAUTH_ALLOWED_ORIGINS … fails closed".
+- **FI-4 — Low (owner decision).** B1 + O1. A cold Google link leaves a Google-only account with no first-password or reset path. **Repro:** `oauth.mjs` SEC-30 checks + `accounts.js` `forgot` requires `acct.ph`.
+- **FI-5 — Info.** F4 residual: an unsent draft whose `adoc:` expired is not counted by `ownsData`. The D7 claim race remains.
+- **FI-6 — Info (docs).** Stale or contradictory lines in §6.
+
+---
+
+## 8. Not done
+
+- No LIVE check (preview or production), no real Google, no hosted KV/DO.
+- No negative rerun of `phase1-closure-regressions` against `ee8607f` (integrator's 15/29 is not independently confirmed).
+- CI artifacts were not downloaded. Job logs were read.
+- The follow-up delta and final candidate SHA are **pending** and need a short re-check (diff, CI result, the two test hardenings).
+
+Status of this review: **Inspected (SOURCE), Tested locally (both Nodes, fast + browser), CI read-only (failed run). Not Tested in CI (green). Not Deployed. Not Verified in the live preview. Not Accepted by the owner.**

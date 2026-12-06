@@ -300,7 +300,7 @@ Nothing is marked ACCEPTED; acceptance needs the owner.
 
 ## Integrator note: re-run on the Phase 1 closure candidate (6 Dec 2026, WAT)
 
-Added by the closure integrator (Grok Bot). SC Admin's text above is unchanged except that absolute box paths were replaced with placeholders. All of SC Admin's numbers describe `ee8607f`. The numbers below describe the **closure candidate**: `ee8607f` plus the closure changes, uncommitted at the time of the run. The closure commit SHA is TBD.
+Added by the closure integrator (Grok Bot). SC Admin's text above is unchanged except that absolute box paths were replaced with placeholders. All of SC Admin's numbers describe `ee8607f`. The numbers below describe the **closure candidate**: `ee8607f` plus the closure changes, uncommitted at the time of the run. The closure commit is `00264a1`.
 
 **Command:** `node scripts/test-all.mjs --group worker,payment-local,ops,preview,site`, then `node scripts/test-all.mjs --group browser --no-build`. Run serially on Node 24.22.1 (system) and Node 22.23.5. Each fast run rebuilds `worker/dist/worker.js` from `worker/src`.
 
@@ -322,7 +322,7 @@ Compared with SC Admin's baseline (53 suites, 1638 checks), there is one new sui
 
 **Status by evidence axis (closure candidate):**
 - Local tests: passed, as in the table above.
-- GitHub Actions on the closure commit: **pending**. It exists only after the push.
+- GitHub Actions on the closure commit `00264a1`: run 47702507158 **FAILED** (two test-stability failures, see "CI follow-up" below). CI on the follow-up commit (the final candidate, which adds the stability fix): **pending**.
 - Mocked OAuth: the fixture IdP and the mocked Google token endpoint passed locally.
 - Real Google: **not performed**.
 - Real browser: local headless Chrome only (including `oauth-handoff-browser`, 8 checks).
@@ -331,4 +331,52 @@ Compared with SC Admin's baseline (53 suites, 1638 checks), there is one new sui
 
 `worker/test/live.mjs` was not run, by design.
 
-The final inspector review, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is pending.
+The final inspector review of `00264a1`, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is delivered: PASS WITH CONDITIONS.
+
+## CI follow-up: run 47702507158 FAILED on `00264a1` (6 Dec 2026, WAT)
+
+Added by the closure integrator. This section records a failed CI run. Section 5 above ("success") describes `ee8607f` only, not `00264a1`.
+
+**What failed.** GitHub Actions run 47702507158 (workflow `preview-guard`, head `00264a1`, branch `Gabii2178-patch-1`): the `preview-guard` job passed; `local-suites (22)` and `local-suites (24)` each failed one suite. Logs were read through the read-only GitHub connector (job ids 146249521257 for Node 22 and 146249521378 for Node 24).
+
+| Job | Failing suite | Failure | Cause |
+|---|---|---|---|
+| `local-suites (22)` | `phase1-security` | `FAIL SEC-05 unknown-email login does comparable hashing work (known 147 ms, unknown 28 ms)` | Timing flake in the test. The check averaged 4 samples with no warm-up, so the first (cold) "known" sample carried the JIT, module and PBKDF2 start-up cost. The suite took about 12 s on that runner against 3 to 4 s normally, which is a loaded runner. |
+| `local-suites (24)` | `fr-render` (`site`) | exit 1; the page language was still `en` when `fr` was expected | Race in the test. It used fixed 300 ms and 80 ms sleeps after load, before `site/i18n.js` had applied the stored language. |
+
+**Regression, flake, or environment?** The evidence points to test flakiness on shared runners, not a code regression. It does not prove that no regression exists in some other path.
+- The failures crossed Nodes: SEC-05 failed only on Node 22 and `fr-render` only on Node 24, with the same commit and the same tests on both.
+- Both tests passed on `ee8607f` (run 47600768734) and on the earlier successful runs 47586052481 (`f4f1231`), 47582173646 (`9a8088f`), 47256992597 and 47227061186. Neither test had failed in CI before.
+- The closure changes do not touch `site/` or the unknown-email login path's hashing. `passwordOk` still derives a dummy PBKDF2 hash for an unknown email. The new deterministic check below confirms this on the actual code.
+- The pushed tree equals the tree that passed 45/45 locally.
+
+**Fix (test files only; no change under `worker/src`, no workflow change, no policy change):**
+1. `worker/test/phase1-security.mjs`, SEC-05:
+   - New deterministic check: it bundles `src/accounts.js`, spies on `crypto.subtle.deriveBits`, and requires a wrong-password login for a known email and a login for an unknown email to call PBKDF2 the same number of times (at least 1, both returning 401). This is the guarantee "the unknown path performs the hash", independent of wall time.
+   - The timing check is kept: 1 warm-up known login and 1 warm-up unknown login, then 7 interleaved samples (unknown first), compared by **median**, with the same `unknown >= known * 0.5` threshold. It was not loosened.
+   - The "share one answer" check now uses a dedicated verified account, because 9 attempts on one email stay under the 10-per-15-minute login limit.
+2. `site/test/fr-render.mjs`: the fixed sleeps are replaced with polling (`waitFor`, 15 s timeout, 5 s for the French text and language). Assertions are unchanged. Nothing was skipped or deleted.
+
+**Validation of the fix (local):**
+- Mutation test: with the dummy hash removed from the unknown-email path, the new deterministic check fails, as intended.
+- Under about 3x CPU oversubscription, the old `fr-render` failed 9 checks and the new one passed; the new SEC-05 test passed 3/3 under the same load.
+
+**Local re-run after the fix** (`phase1-closure/integration/logs/followup/`, kept outside the repository):
+
+| Group | Node 22.23.5 | Node 24.22.1 |
+|---|---|---|
+| worker | 31/31 suites, 860 pass, 0 fail | 31/31 suites, 860 pass, 0 fail |
+| payment-local | 6/6, 168 pass, 0 fail | 6/6, 168 pass, 0 fail |
+| ops | 2/2, 138 pass, 0 fail | 2/2, 138 pass, 0 fail |
+| preview | 3/3, 62 pass, 0 fail | 3/3, 62 pass, 0 fail |
+| site | 3/3, 3 pass, 0 fail | 3/3, 3 pass, 0 fail |
+| browser (local headless Chrome) | 9/9, 437 pass, 0 fail | 9/9, 437 pass, 0 fail (see note) |
+| **Total** | **54/54 suites, 1668 counted checks, 0 fail** | **54/54 suites, 1668 counted checks, 0 fail** |
+
+The total is one check higher than the closure-candidate table above (1667) because of the new SEC-05 deterministic check. Notes on the browser runs:
+- A first browser run was invalidated by a port collision (`EADDRINUSE` on 8765, taken by another process on the shared box; 0 assertion failures). It was re-run.
+- On Node 24, the re-run passed 7 suites, then `m4-browser` ended with exit 1 after 37 passing checks and `fail=0`: an `ECONNRESET` from Miniflare's `dispatchFetch`. The box had little free memory, and the next suite took 454 s instead of the usual 84 s. I treat this as box contention, not a code failure, but I did not find a root cause beyond that. `m4-browser` and `m4-browser-shared-ip` were then re-run alone on Node 24 and passed (157 checks each, 82 s and 83 s). The Node 24 browser figure above combines those two runs; it is not one uninterrupted run. All logs, including the failed one, are kept.
+
+**CI on the follow-up commit (the final candidate): pending.** Its run id, jobs and result are not known at the time of writing, and will be recorded by whoever pushes it. Until that run is green, no CI claim is made for the final candidate.
+
+**Evidence axes after the follow-up:** local tests passed (above); GitHub Actions on `ee8607f` success, on `00264a1` FAILED (flakes, above), on the follow-up commit pending; mocked OAuth passed locally; real Google not performed; real browser local headless Chrome only; preview deploy not performed; owner acceptance not given.

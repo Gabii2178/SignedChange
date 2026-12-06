@@ -111,9 +111,9 @@ New suites included in the 30:
 
 ## Integrator note (Phase 1 closure, 6 Dec 2026, WAT)
 
-Added by the closure integrator (Grok Bot). The author's text above is unchanged except that absolute box paths were replaced with placeholders. Each recommendation was checked against the code before acting. "Closure commit" means the commit made from the closure candidate (SHA TBD until pushed). Evidence: Tested locally (Miniflare / local headless Chrome, Node 22.23.5 and 24.22.1). No CI run on the closure commit yet, no real Google, no preview deploy, no owner acceptance.
+Added by the closure integrator (Grok Bot). The author's text above is unchanged except that absolute box paths were replaced with placeholders. Each recommendation was checked against the code before acting. "Closure commit" means the commit made from the closure candidate (commit `00264a12ba2434e271684d2a9a3b33ffcf03b2bf`; CI run 47702507158 failed on two test-stability issues, see `docs/V2_PHASE1_FINAL_TEST_REPORT.md`; the follow-up commit is the final candidate and its CI is pending). Evidence: Tested locally (Miniflare / local headless Chrome, Node 22.23.5 and 24.22.1). CI on the closure commit failed for test stability (not a code regression); no real Google, no preview deploy, no owner acceptance.
 
-| Item | Outcome | Where (closure commit, SHA TBD) | Evidence |
+| Item | Outcome | Where (closure commit `00264a1`) | Evidence |
 |---|---|---|---|
 | C1 (L3) one origin predicate for OAuth start and callback | **Implemented.** `isOAuthOriginAllowed` (`oauth.js:106`) is used by `start` and `callback`. It allows exactly the set `callback` already enforced (`SITE_ORIGIN`, `OAUTH_ALLOWED_ORIGINS`, fixture hosts). The blanket `*.workers.dev` allowance and the `WORKER_ORIGIN`/`API_ORIGIN` reads were removed from `start`; no origin is newly allowed. A split-origin deployment must list the Worker origin in `OAUTH_ALLOWED_ORIGINS`. That was already required for the callback, so no working flow is removed. | `oauth.js` | `phase1-closure-regressions.mjs` L3 (3 checks; 2 fail at ee8607f). `phase1-security.mjs` F1 checks now set `OAUTH_ALLOWED_ORIGINS` to the Worker origin (test adapted, not dropped) |
 | C2 deploy check | **Deferred** (deploy tooling and origin configuration need the owner). | `V2_PHASE1_OWNER_DECISIONS.md`, configuration items | none |
@@ -126,4 +126,4 @@ Added by the closure integrator (Grok Bot). The author's text above is unchanged
 
 Disputed: none of Scout's findings. Clarification: the `/account/oauth/done.js` route exists. It is served from the `DONE_JS` constant in `oauth.js`. There is no `site/done.js` file. References to "done.js" in the docs mean that route.
 
-The final inspector review, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is **pending** and not yet written.
+The final inspector review of `00264a1`, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is delivered: PASS WITH CONDITIONS.

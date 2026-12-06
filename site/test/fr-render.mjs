@@ -53,17 +53,27 @@ const expect = {
   'privacy.html': 'collectons',
   'terms.html': 'service',
 };
+// CI-stability fix (closure follow-up): the old loop slept a fixed 300 ms after navigation and 80 ms after switching
+// language. On a loaded shared runner (CI run 47702507158, Node 24) scSetLang did not exist yet when it was called,
+// so the page stayed English ("en fr") and the check failed. The assertions are unchanged; the waits now poll for the
+// page to be ready and for the French text to appear, with a 15 s ceiling, and fail with the last observed state.
+const evalValue = async expression => (await call('Runtime.evaluate', { expression, returnByValue: true })).result.result.value;
+async function waitFor(expression, ms = 15000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { try { if (await evalValue(expression)) return true; } catch { /* page still navigating */ } await new Promise(r => setTimeout(r, 50)); }
+  return false;
+}
+const pageReady = `document.readyState === 'complete' && typeof window.scSetLang === 'function'`;
 let failed = 0;
 for (const theme of ['light', 'dark']) {
   for (const page of Object.keys(expect)) {
     await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
     await call('Page.navigate', { url: `http://127.0.0.1:${PORT}/${page}` });
-    await new Promise(r => setTimeout(r, 300));
-    await call('Runtime.evaluate', { expression: `localStorage.setItem('sc_lang','fr'); if (window.scSetTheme) scSetTheme(${JSON.stringify(theme)}); if (window.scSetLang) scSetLang('fr');`, returnByValue: true });
-    await new Promise(r => setTimeout(r, 80));
-    const got = await call('Runtime.evaluate', { expression: `({lang:document.documentElement.lang, stored:localStorage.getItem('sc_lang'), text:(document.body.innerText||'').slice(0,4000)})`, returnByValue: true });
-    const value = got.result.result.value;
     const needle = expect[page];
+    await waitFor(pageReady);
+    await call('Runtime.evaluate', { expression: `localStorage.setItem('sc_lang','fr'); if (window.scSetTheme) scSetTheme(${JSON.stringify(theme)}); if (window.scSetLang) scSetLang('fr');`, returnByValue: true });
+    await waitFor(`document.documentElement.lang === 'fr' && (document.body.innerText||'').toLowerCase().includes(${JSON.stringify(needle.toLowerCase())})`, 5000);
+    const value = await evalValue(`({lang:document.documentElement.lang, stored:localStorage.getItem('sc_lang'), text:(document.body.innerText||'').slice(0,4000)})`);
     const ok = value.lang === 'fr' && value.stored === 'fr' && value.text.toLowerCase().includes(needle.toLowerCase());
     if (!ok) { failed++; console.log('FAIL', theme, page, value.lang, value.stored, value.text.slice(0, 180).replace(/\n/g, ' ')); }
     else console.log('OK', theme, page);
@@ -72,10 +82,10 @@ for (const theme of ['light', 'dark']) {
 for (const w of [360, 390, 700, 768, 900, 1024, 1280]) {
   await call('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: w < 768 });
   await call('Page.navigate', { url: `http://127.0.0.1:${PORT}/index.html` });
-  await new Promise(r => setTimeout(r, 200));
+  await waitFor(pageReady);
   await call('Runtime.evaluate', { expression: `localStorage.setItem('sc_lang','fr'); if (window.scSetLang) scSetLang('fr');`, returnByValue: true });
-  const box = await call('Runtime.evaluate', { expression: `({overflow:document.documentElement.scrollWidth>innerWidth+2, h1:(document.querySelector('h1')||{}).textContent||''})`, returnByValue: true });
-  const v = box.result.result.value;
+  await waitFor(`/Quand un accord/.test((document.querySelector('h1')||{}).textContent||'')`, 5000);
+  const v = await evalValue(`({overflow:document.documentElement.scrollWidth>innerWidth+2, h1:(document.querySelector('h1')||{}).textContent||''})`);
   if (v.overflow || !/Quand un accord/.test(v.h1)) { failed++; console.log('FAIL width', w, JSON.stringify(v)); }
   else console.log('OK width', w);
 }

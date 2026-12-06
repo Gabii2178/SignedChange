@@ -7,15 +7,15 @@ The Phase 1 integration section below was written before the push. Gaps added at
 | Evidence axis | State at the time of this correction |
 |---|---|
 | Local tests, ee8607f | 53/53 suites, 1638 counted checks, 0 fail on Node 22.23.5 and 24.22.1 (SC Admin, `docs/V2_PHASE1_FINAL_TEST_REPORT.md`) |
-| Local tests, closure candidate | See the integrator section of `docs/V2_PHASE1_FINAL_TEST_REPORT.md` (Node 22 and 24, all six groups) |
-| GitHub Actions | ee8607f: run 47600768734 (`preview-guard` workflow; jobs `preview-guard`, `local-suites (22)`, `local-suites (24)`), conclusion success. Closure commit: **pending** |
+| Local tests, closure candidate and CI-stability follow-up | 54/54 suites on Node 22.23.5 and 24.22.1 (1667 counted checks at the closure candidate; 1668 after the follow-up, +1 deterministic SEC-05 check). See the integrator section and the "CI follow-up" section of `docs/V2_PHASE1_FINAL_TEST_REPORT.md` |
+| GitHub Actions | ee8607f: run 47600768734 (`preview-guard` workflow; jobs `preview-guard`, `local-suites (22)`, `local-suites (24)`), conclusion success. Closure commit `00264a12ba2434e271684d2a9a3b33ffcf03b2bf`: run 47702507158 (`preview-guard` workflow) **FAILED**: `preview-guard` job ok; `local-suites (22)` failed `phase1-security` SEC-05 (timing); `local-suites (24)` failed `fr-render` (fixed-sleep race). Both were test-stability failures, not code regressions (see `docs/V2_PHASE1_FINAL_TEST_REPORT.md`, "CI follow-up"). The follow-up commit "Phase 1 closure: CI stability fix and SHA references" is the **final candidate**; its CI run is recorded in the final report and is **pending** here |
 | Mocked OAuth | Fixture IdP and mocked Google token endpoint, local Miniflare only: tested locally |
 | Real Google | **NOT performed** |
 | Real browser | Local headless Chrome against local Miniflare only (e.g. `site/test/oauth-handoff-browser.mjs`). No real-browser run against a deployed site |
 | Preview deploy | **NOT performed** |
 | Owner acceptance | **NOT given** |
 
-Closure candidate code changes (commit SHA TBD; details in the "Integrator note" of each closure report):
+Closure code changes (commit `00264a1`; CI failed on test stability, fixed in the follow-up commit; details in the "Integrator note" of each closure report):
 - OAuth `start` and `callback` use one origin predicate, `isOAuthOriginAllowed`, so `start` no longer accepts any `*.workers.dev` host (L3/C1). A split-origin deployment must list the Worker origin in `OAUTH_ALLOWED_ORIGINS`.
 - The SEC-30 cold auto-link is audited as `oauth-autolink` (with `passwordCleared`), and a signed-in link as `oauth-link`.
 - `ownsData` also reads the durable `used:<id>` counter and fails closed (DEF-1 / F4 / MIG-03).
@@ -23,7 +23,7 @@ Closure candidate code changes (commit SHA TBD; details in the "Integrator note"
 - Verify and reset tokens are spent atomically on the existing `GIFT_LOCK` DO before use (SEC-14).
 - `eraseDoc` pages through `adoc:` (DEF-7).
 - New suite: `worker/test/phase1-closure-regressions.mjs` (29 checks; 14 fail against ee8607f).
-Owner decisions (B1, O1, D1-D9, L1) are in `docs/V2_PHASE1_OWNER_DECISIONS.md`, all **Awaiting owner**. The final inspector review, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is **pending**.
+Owner decisions (B1, O1, D1-D9, L1) are in `docs/V2_PHASE1_OWNER_DECISIONS.md`, all **Awaiting owner**. The final inspector review of `00264a1`, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is delivered: PASS WITH CONDITIONS.
 
 There is no `site/done.js` file. "done.js" in Phase 1 documents means the Worker route `GET /account/oauth/done.js`, served from the `DONE_JS` constant in `worker/src/oauth.js` (`doneScript`). The S2-F1 client half is in `site/app.js`.
 
@@ -411,7 +411,7 @@ fix is only local stays **Open** until it is verified on a deployed preview and 
 ## 7. Phase 1 update: backend and security foundation (owner brief t338u, 6 Dec 2026, WAT)
 
 Source: `docs/V2_PHASE1_SECURITY_REVIEW.md`, `docs/V2_PHASE1_IMPLEMENTATION_REPORT.md`, `docs/V2_PHASE1_MIGRATION_AND_RECOVERY_DESIGN.md`.
-Status vocabulary follows spec 1.3. Nothing here is ACCEPTED. **SC Inspector independent review: PENDING.**
+Status vocabulary follows spec 1.3. Nothing here is ACCEPTED. **SC Inspector independent review: Stage 1 and Stage 2 delivered (PASS WITH CONDITIONS); final review of the closure commit `00264a1`: PASS WITH CONDITIONS (`docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`).**
 
 ### 7.1 New gaps from the Phase 1 security review
 
@@ -488,7 +488,7 @@ Source: integration candidate in `/workspace/p1-integration` (base `f4f1231`, st
 | GAP-REC-OAUTH-1 (S2-F2) | Low (owner product decision) | **Google-only account recovery after SEC-30:** after a cold Google link the password is cleared and `forgot` issues a reset only when a password exists, so there is no password-reset path; if Google access is lost there is no recovery | OPEN, deferred to the owner (recovery policy deliberately unchanged, boundary 16). Options: (a) allow `forgot` to set a first password; (b) Google remains the only recovery path; (c) a support-assisted path | accounts.js `forgot`; oauth.js `linkIdentity` (SEC-30); Inspector stage 2 S2-F2; implementation report §17 O1 | Owner: decision O1. If (a) or (c): SC Gatekeeper (+ Agreements for the migration design) in Phase 2 |
 | GAP-SEC07-BROWSER (Inspector F2 / S2-F3) | Low | SEC-07 (OAuth completion page under `script-src 'self'`) and SEC-29 split-origin flow are proven offline only, not in a real browser on a guarded preview | OPEN | Inspector stage 1 F2; stage 2 S2-F3; oauth.js `done.js` tests | Owner: coordinator with owner approval of a preview deploy of an exact candidate commit. Next: preview verification gate before any Phase 2 start / production deploy |
 | MIG-03 / Inspector F4 (S2-F4) | Medium (Inspector: Low) | `ownsData` trusts `acct.pro` or one `adoc:` key; a document missing from the `adoc:` index would not trigger `claim-would-strand`; the guard is check-then-write over KV | OPEN (DEFERRED by Gatekeeper) | accounts.js `ownsData`/`claim`; migration design §5.3 | Owner: SC Gatekeeper (accounts.js) with SC Agreements (design); needs decision D7 (DO-serialise claim or accept). Next: Phase 2 |
-| GAP-SEC29-WORKERS-DEV (Inspector residual info) | Info | `isCallbackOriginAllowed` accepts any `*.workers.dev` request hostname as the OAuth callback origin; only hosts already routed to this Worker can reach it | OPEN, accepted for now | oauth.js `isCallbackOriginAllowed` | SC Gatekeeper: tighten to a configured `WORKER_ORIGIN` before production (Phase 2) |
+| GAP-SEC29-WORKERS-DEV (Inspector residual info) | Info | At ee8607f `isCallbackOriginAllowed` accepted any `*.workers.dev` request hostname as the OAuth callback origin | **Implemented, Tested locally at closure (00264a1)**: see §9.1. The function was replaced by `isOAuthOriginAllowed`, shared by `start` and `callback`, without the `*.workers.dev` allowance. Residual: configuration dependency (GAP-SPLIT-ORIGIN-CONFIG). Not accepted by the owner | oauth.js `isOAuthOriginAllowed` | Owner configuration of `OAUTH_ALLOWED_ORIGINS` |
 
 ### 8.2 Updates to existing entries
 
@@ -502,7 +502,7 @@ Source: integration candidate in `/workspace/p1-integration` (base `f4f1231`, st
 
 ### 8.3 Unresolved security risks after integration (explicit)
 
-Open until fixed and accepted: GAP-REC-OAUTH-1, GAP-SEC07-BROWSER, MIG-03 / F4, GAP-SEC29-WORKERS-DEV, SEC-09, SEC-10, SEC-11 (per-IP parts), SEC-13, SEC-14, SEC-15, SEC-22, SEC-23, SEC-31, MIG-02, MIG-03, MIG-04, ADM-M4, ADM-L2..L5, the residual windows of SEC-25/SEC-26, and the unverified real-browser behaviour of SEC-07 and SEC-29.
+Open until fixed and accepted (statuses at the step-6 position; closure changes for MIG-03 / F4 and GAP-SEC29-WORKERS-DEV are in §9.1): GAP-REC-OAUTH-1, GAP-SEC07-BROWSER, MIG-03 / F4, GAP-SEC29-WORKERS-DEV, SEC-09, SEC-10, SEC-11 (per-IP parts), SEC-13, SEC-14, SEC-15, SEC-22, SEC-23, SEC-31, MIG-02, MIG-03, MIG-04, ADM-M4, ADM-L2..L5, the residual windows of SEC-25/SEC-26, and the unverified real-browser behaviour of SEC-07 and SEC-29.
 
 ### 8.4 Step 6: Inspector stage 2 (PASS WITH CONDITIONS, all Low) and integrator response
 
@@ -510,7 +510,7 @@ Label for the Inspector: **Independently reviewed (PASS WITH CONDITIONS)**. The 
 
 ## 9. Phase 1 closure (6 Dec 2026, WAT)
 
-Base `ee8607f`, pushed; CI run 47600768734 passed. Closure candidate commit SHA TBD. **Tested locally** means Miniflare or local headless Chrome, Node 22.23.5 and 24.22.1. Nothing here is deployed, tested against real Google or hosted KV, or accepted by the owner. No existing ID is dropped or downgraded.
+Base `ee8607f`, pushed; CI run 47600768734 passed. Closure commit `00264a1` (CI run 47702507158 failed on two test-stability issues, see `docs/V2_PHASE1_FINAL_TEST_REPORT.md`; follow-up commit is the final candidate, CI pending). **Tested locally** means Miniflare or local headless Chrome, Node 22.23.5 and 24.22.1. Nothing here is deployed, tested against real Google or hosted KV, or accepted by the owner. No existing ID is dropped or downgraded.
 
 ### 9.1 Status changes
 
@@ -543,4 +543,19 @@ Base `ee8607f`, pushed; CI run 47600768734 passed. Closure candidate commit SHA 
 
 ### 9.3 Still open from earlier sections
 
-GAP-REC-OAUTH-1 (owner O1), GAP-SEC07-BROWSER (no deployed-browser check; preview deploy not performed), SEC-09, SEC-10, SEC-13, SEC-15, SEC-22, SEC-23, SEC-31, MIG-02, MIG-04, ADM-M4, ADM-L2..L5. The final inspector review, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is pending.
+GAP-REC-OAUTH-1 (owner O1), GAP-SEC07-BROWSER (no deployed-browser check; preview deploy not performed), SEC-09, SEC-10, SEC-13, SEC-15, SEC-22, SEC-23, SEC-31, MIG-02, MIG-04, ADM-M4, ADM-L2..L5. The final inspector review of `00264a1`, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is delivered: PASS WITH CONDITIONS.
+
+### 9.4 Final Inspector review of `00264a1` and the CI follow-up
+
+The final Inspector review (`docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`) is PASS WITH CONDITIONS. It is a report, not owner acceptance. Integrator status of its findings:
+
+| ID | Severity | Status after the follow-up commit |
+|---|---|---|
+| FI-1 (SEC-05 timing flake) | Low (test quality) | Implemented, Tested locally: warm-up, 7 samples, medians, plus a deterministic check that the unknown-email path calls PBKDF2 as often as the known-email path. CI on the follow-up commit pending |
+| FI-2 (`fr-render` fixed sleeps) | Low (test quality) | Implemented, Tested locally: polls until the language is `fr`, with a timeout. CI on the follow-up commit pending |
+| FI-3 (split-origin needs `OAUTH_ALLOWED_ORIGINS`) | Low (deploy config) | OPEN: same as GAP-SPLIT-ORIGIN-CONFIG, owner configuration |
+| FI-4 (cold Google link, no first-password path; B1 + O1) | Low (owner decision) | OPEN: owner decision, not changed |
+| FI-5 (F4 residual: unsent draft with expired `adoc:`; D7 race) | Info | OPEN, documented |
+| FI-6 (stale docs) | Info | Corrected in the follow-up commit (this register §9, the Inspector stage report table, the implementation report) |
+
+CI: run 47702507158 on `00264a1` FAILED (the SEC-05 and `fr-render` test flakes above; `preview-guard` job passed). The follow-up commit's CI is pending.
