@@ -252,3 +252,19 @@ the named local suite passed on this one tree in the run `node scripts/test-all.
 | R10 legacy fingerprints | IMPLEMENTED + TESTED | phase-e F3–F3e; `integrity: legacy-unverifiable` + PDF note; cutoff `2026-12-01T00:00:00Z` | Owner confirms cutoff date |
 | R11 retention | IN PROGRESS (policy only) | proposal doc | Owner approval before code/migration |
 | R14 public copy | IMPLEMENTED | features.html "no password" fixed (EN+FR); sitemap/robots → signedchange.com | Privacy policy still says no email/password is collected — owner/legal wording needed |
+
+## 9. Phase 1: backend and security foundation (owner brief t338u, 6 Dec 2026, WAT)
+
+Baseline `9a8088f` (origin HEAD confirmed, clean tree). Working tree only: not committed by the implementer, not deployed. **SC Inspector independent review: PENDING.**
+
+| Item | Status | Evidence | Next |
+|---|---|---|---|
+| Security review (brief 2A) | IMPLEMENTED (document) | `docs/V2_PHASE1_SECURITY_REVIEW.md`: 23 findings (High 2, Medium 6, Low 9, Info 6) | Inspector |
+| SEC-01..SEC-08 remediations (brief 2B) | IMPLEMENTED, INTEGRATED, TESTED; not DEPLOYED | `worker/test/phase1-security.mjs` 27/27 after; 17 of 27 fail on unchanged 9a8088f source | Inspector; preview deploy needs separate approval |
+| Fast groups, before → after | TESTED | Node 24.22.1 and Node 22.23.5: 38/38 suites 981/0 → 39/39 suites 1008/0 | — |
+| Browser group (after, Node 24 only) | TESTED | 8/8 suites, 429 pass, 0 fail (not run before changes or on Node 22) | — |
+| Rate-limit inventory and shared-mechanism assessment (brief 2C) | IMPLEMENTED (document) | implementation report §6 | Owner plan for SEC-11 |
+| Migration and recovery design (brief 2D) | IMPLEMENTED (design only) | `docs/V2_PHASE1_MIGRATION_AND_RECOVERY_DESIGN.md` §1-5, 7-8 | Phase 2 |
+| B5 boundary and Phase 2/4 contract (brief 2E) | IMPLEMENTED (design only); enforcement NOT STARTED | design §6 | Phase 2 + 4 |
+| API/security contract | IMPLEMENTED (document) | `docs/V2_API_SECURITY_CONTRACT.md` | Keep current |
+| Destructive migration / account-journey change | NOT STARTED (by instruction) | — | — |

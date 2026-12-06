@@ -40,7 +40,11 @@ export async function auth(req, env) {
   if (r !== 0) return null;
   return { id: m[1], created: acct.created, pro: acct.pro || null };
 }
-export async function blockedAuth(req, env, ip) {
+// Phase 1 (SEC-01): when the router already resolved the caller (session OR bearer key) it passes `principal`
+// (an account object or null). Then the router's own auth-failure bucket has been applied and a valid
+// email/OAuth session is never miscounted here as a failed bearer key.
+export async function blockedAuth(req, env, ip, principal) {
+  if (principal !== undefined) return false;
   const header = req.headers.get('Authorization') || '';
   if (!header.startsWith('Bearer ')) return false;
   const acct = await auth(req, env);
@@ -1200,10 +1204,11 @@ export async function declineDoc(req, env, h, ip, ipHash) {
   return res;
 }
 // PDF access: owner (Authorization) or signer view key. The body must already match lifecycle authority.
-async function canReadDoc(req, url, env, doc) {
+async function canReadDoc(req, url, env, doc, principal) {
   const v = url.searchParams.get('v');
   if (v && /^[\w-]{30,40}$/.test(v) && doc.viewHash && doc.viewHash === await sha256hex('view-v1:' + v)) return true;
-  const acct = await auth(req, env); return !!(acct && acct.id === doc.acct);
+  // SEC-01: owner check uses the router-resolved principal (session or bearer key) when given.
+  const acct = principal !== undefined ? principal : await auth(req, env); return !!(acct && acct.id && acct.id === doc.acct);
 }
 function gateDown(gate) {
   return !gate || gate.status === 503 || gate.code === 'coord' || gate.code === 'kv' || gate.code === 'visibility';
@@ -1301,26 +1306,26 @@ async function authoritativeDoc(env, id) {
   if (!(await fingerprintsMatch(env, doc))) return { status: 409, error: 'This document failed its integrity check.' };
   return { doc, lifeStatus: gate.terminalStatus || doc.status };
 }
-export async function pdfResponse(req, url, env, h, ip) {
-  if (await blockedAuth(req, env, ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h);
+export async function pdfResponse(req, url, env, h, ip, principal) {
+  if (await blockedAuth(req, env, ip, principal)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h);
   const d = url.searchParams.get('d'); if (!ID.test(d || '')) return json({ ok: false, error: 'Not found.' }, 404, h);
   const view = await authoritativeDoc(env, d);
   if (view.confirming) return json({ ok: false, code: 'confirming', error: view.error }, 409, h);
   if (!view.doc) return json({ ok: false, error: view.status === 409 ? view.error : view.status === 503 ? view.error : 'Not found.' }, view.status === 409 || view.status === 503 ? view.status : 404, h);
-  if (!(await canReadDoc(req, url, env, view.doc))) return json({ ok: false, error: 'Not found.' }, 404, h);
+  if (!(await canReadDoc(req, url, env, view.doc, principal))) return json({ ok: false, error: 'Not found.' }, 404, h);
   const doc = view.doc;
   const bytes = await renderPdf(doc, { site: env.SITE_ORIGIN, atts: await loadAtts(env, doc), legacyNote: view.legacy ? LEGACY_NOTE : '' });
   const name = 'signedchange-' + doc.fields.client.replace(/[^\w]+/g, '-').slice(0, 40) + '-' + doc.fields.date + (doc.coNo ? '-CO' + doc.coNo : '') + (doc.status === 'signed' ? '' : doc.status === 'declined' ? '-DECLINED' : '-DRAFT') + '.pdf';
   return new Response(bytes, { status: 200, headers: { ...h, 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${name}"`, 'Access-Control-Expose-Headers': 'Content-Disposition' } });
 }
-export async function docStatus(req, url, env, h, ip) {
-  if (await blockedAuth(req, env, ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h);
+export async function docStatus(req, url, env, h, ip, principal) {
+  if (await blockedAuth(req, env, ip, principal)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h);
   const d = url.searchParams.get('d'); if (!ID.test(d || '')) return json({ ok: false, error: 'Not found.' }, 404, h);
   const hinted = await env.PAYMENTS.get('doc:' + d, 'json');
   const viewShaped = /^[\w-]{30,40}$/.test(url.searchParams.get('v') || '');
-  const hintedOk = !!(hinted && await canReadDoc(req, url, env, hinted));
+  const hintedOk = !!(hinted && await canReadDoc(req, url, env, hinted, principal));
   if (!hintedOk && !viewShaped) {
-    const acct = await auth(req, env);
+    const acct = principal !== undefined ? principal : await auth(req, env);
     if (!acct) return json({ ok: false, error: 'Not found.' }, 404, h);
   }
   const view = await authoritativeDoc(env, d);
@@ -1329,7 +1334,7 @@ export async function docStatus(req, url, env, h, ip) {
     return json({ ok: true, status: 'confirming', message: view.error }, 200, h);
   }
   if (!view.doc) return json({ ok: false, error: view.status === 404 ? 'Not found.' : view.error }, view.status, h);
-  if (!(await canReadDoc(req, url, env, view.doc))) return json({ ok: false, error: 'Not found.' }, 404, h);
+  if (!(await canReadDoc(req, url, env, view.doc, principal))) return json({ ok: false, error: 'Not found.' }, 404, h);
   const doc = view.doc;
   return json({ ok: true, status: view.lifeStatus, client: doc.fields.client, biz: doc.fields.biz, title: doc.fields.title, signedAt: doc.signedAt || null, declinedAt: doc.declinedAt || null, declineReason: doc.declineReason || null }, 200, h);
 }

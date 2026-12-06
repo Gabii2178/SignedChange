@@ -7,6 +7,7 @@ import { sha256hex, rand } from './docs.js';
 import { emailOk } from './mail.js';
 import { createSession } from './accounts.js';
 import { issuerOk, microsoftTenant } from './oauth-claims.mjs';
+import { bindCookieHeader, clearBindCookieHeader, readBindCookie, sameDigest } from './oauth-bind.mjs';
 
 const enc = new TextEncoder();
 const json = (o, s, h) => new Response(JSON.stringify(o), { status: s, headers: h });
@@ -110,9 +111,18 @@ function htmlPage(body, status) {
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' },
   });
 }
+// Phase 1 (SEC-07): no inline script. The preview (and any deployment with a `script-src 'self'` CSP)
+// blocks inline scripts, which left the browser on "Signing you in." with no session stored.
+// The page now loads the same-origin script served by doneScript() below.
+const htmlAttr = v => String(v || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 function doneHtml(session) {
-  const value = JSON.stringify(String(session || ''));
-  return htmlPage('<!doctype html><html><head><meta charset="utf-8"><title>SignedChange</title></head><body><p>Signing you in.</p><script>try{localStorage.setItem("sc_session",' + value + ')}catch(e){}location.replace("/app.html#account")</script></body></html>', 200);
+  const res = htmlPage('<!doctype html><html><head><meta charset="utf-8"><title>SignedChange</title></head><body><p id="sc-oauth" data-session="' + htmlAttr(session) + '">Signing you in.</p><script src="/account/oauth/done.js"></script></body></html>', 200);
+  res.headers.append('Set-Cookie', clearBindCookieHeader());
+  return res;
+}
+const DONE_JS = '(function(){var e=document.getElementById("sc-oauth");var s=e&&e.getAttribute("data-session")||"";if(/^v2s\\.[\\w-]+\\.[\\w-]+$/.test(s)){try{localStorage.setItem("sc_session",s)}catch(x){}}location.replace("/app.html#account")})();\n';
+export function doneScript() {
+  return new Response(DONE_JS, { status: 200, headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 }
 function failHtml() {
   return htmlPage('<!doctype html><html><head><meta charset="utf-8"><title>SignedChange</title></head><body><p>' + REJECT + '</p><p><a href="/app.html#account">Return to SignedChange</a></p></body></html>', 401);
@@ -166,8 +176,10 @@ export async function start(req, env, h, provider, session) {
   const nonce = rand(24);
   const verifier = rand(32);
   const exp = Date.now() + 10 * 60 * 1000;
+  const bind = fixture ? '' : rand(24);
   await env.PAYMENTS.put('oauthst:' + await sha256hex('state:' + state), JSON.stringify({
     provider, nonce, origin, redirect, verifier, exp, acct: session && session.id ? session.id : '',
+    ...(bind ? { bind: await sha256hex('oauth-bind-v1:' + bind) } : {}),
   }), { expirationTtl: 600 });
   if (fixture) return json({ ok: true, fixture: true, state, nonce, redirectUri: redirect }, 200, h);
   const ep = endpoints(env, provider, false);
@@ -182,8 +194,9 @@ export async function start(req, env, h, provider, session) {
   url.searchParams.set('code_challenge_method', 'S256');
   if (provider === 'apple') url.searchParams.set('response_mode', 'form_post');
   if (provider === 'microsoft') url.searchParams.set('response_mode', 'query');
-  if (wantsJson(req)) return json({ ok: true, url: url.toString() }, 200, h);
-  return Response.redirect(url.toString(), 302);
+  const out = wantsJson(req) ? json({ ok: true, url: url.toString() }, 200, { ...h }) : new Response(null, { status: 302, headers: { Location: url.toString() } });
+  out.headers.append('Set-Cookie', bindCookieHeader(bind));
+  return out;
 }
 
 async function readCallback(req) {
@@ -390,6 +403,11 @@ export async function callback(req, env, h, provider, headerSession) {
   try { redirectOrigin = new URL(row && row.redirect || '').origin; } catch { return fail(); }
   if (!row || row.provider !== provider || row.exp < Date.now() || row.origin !== origin || row.redirect !== redirect) return fail();
   if (!allowedOrigins(env, req).includes(origin) || !allowedOrigins(env, req).includes(redirectOrigin)) return fail();
+  // SEC-04: a state minted with a browser binding is only accepted from that browser.
+  if (row.bind) {
+    const presented = readBindCookie(req.headers.get('Cookie'));
+    if (!presented || !sameDigest(row.bind, await sha256hex('oauth-bind-v1:' + presented))) return fail();
+  }
   if (!input.code) return fail();
   let account = row.acct ? { id: row.acct } : null;
   if (headerSession && headerSession.id) {

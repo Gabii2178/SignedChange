@@ -372,3 +372,51 @@ fix is only local stays **Open** until it is verified on a deployed preview and 
 - **GAP-SURGE-1:** sitemap.xml and robots.txt now point at `https://signedchange.com/` (matches the live site's own sitemap, fetched 1 Dec). `CNAME` (Surge deploy config), `privacy.html` hosting statement, PayPal return URLs in `app.js`, and `email.js` defaults are **not** changed (out of scope / payment / welcome-mail). Still **Open** for those.
 - **GAP-R5:** audit done without printing values — 7 folders `/workspace/sc-v2-cfpreview-*/secret/` (≈1 MB each) hold `deploy-put.js` (old bundle; reads secrets from `env` only, no literal keys found by pattern scan), `completion.jwt` (asset-upload JWTs, **all expired**, latest exp 1 Dec 2026 02:41 WAT), `session.json` (upload session JWT + bucket list), and in `b1c47a8` a `test-links.json` (preview signing links). Only `/workspace/sc-build-tools/make-deploy.sh` references them. Cleanup plan in `V2_INTEGRATION_REPORT.md` §9. Not deleted. Still **Open**.
 - **GAP-UI-HDR-1:** Designer changes integrated; phase-d-ui 22/22. Still **Open** until preview check.
+
+## 7. Phase 1 update: backend and security foundation (owner brief t338u, 6 Dec 2026, WAT)
+
+Source: `docs/V2_PHASE1_SECURITY_REVIEW.md`, `docs/V2_PHASE1_IMPLEMENTATION_REPORT.md`, `docs/V2_PHASE1_MIGRATION_AND_RECOVERY_DESIGN.md`.
+Status vocabulary follows spec 1.3. Nothing here is ACCEPTED. **SC Inspector independent review: PENDING.**
+
+### 7.1 New gaps from the Phase 1 security review
+
+| ID | Severity | Gap | Status after Phase 1 | Evidence | Owner / next |
+|---|---|---|---|---|---|
+| SEC-01 | High | Session owners refused on own `/doc/pdf` and `/doc/status`; valid sessions counted as auth failures | IMPLEMENTED, INTEGRATED, TESTED (not deployed) | docs.js `canReadDoc`/`blockedAuth`; phase1-security SEC-01 | Inspector review; preview deploy needs approval |
+| SEC-07 | High | OAuth completion inline script blocked by preview CSP (`script-src 'self'`) | IMPLEMENTED, INTEGRATED, TESTED offline (not deployed; not browser-verified) | oauth.js `doneHtml`; preview-entry.js:26-27; live CSP header 6 Dec | Real-browser check after an approved preview deploy |
+| SEC-02 | Medium | Sessions evicted from the 20-entry index stay valid and unrevocable | IMPLEMENTED, INTEGRATED, TESTED | accounts.js `trimSessionIndex` | Inspector |
+| SEC-04 | Medium | OAuth login CSRF (state not bound to the browser) | IMPLEMENTED, INTEGRATED, TESTED (refusal paths; success path needs a real provider) | oauth-bind.mjs; oauth.js `start`/`callback` | Real-provider check after an approved preview deploy |
+| SEC-06 | Medium | Claim could strand the signed-in account's documents or Pro | IMPLEMENTED (refusal guard), TESTED. Merge design only | accounts.js `claim`/`ownsData` | Phase 2 owner-set design (§5) |
+| SEC-09 | Medium | Anonymous document creation (Phase 0 B5 / G3) | NOT STARTED (design and contract done) | design §6 | Phase 2 + 4 |
+| SEC-11 | Medium | Per-isolate limits; no per-account login throttle; limiter clears at 5,000 keys | NOT STARTED (inventory and assessment done) | index.js:10-19 | Owner-approved plan, Phase 2 |
+| SEC-03 | Low | No absolute session lifetime | IMPLEMENTED, TESTED (90 days) | accounts.js `sessionTooOld` | Inspector |
+| SEC-05 | Low | Login timing reveals registered emails | IMPLEMENTED, TESTED | accounts.js `passwordOk` | Inspector |
+| SEC-08 | Low | Unhandled exceptions give a platform HTML page, no JSON/CORS | IMPLEMENTED, INTEGRATED, TESTED | index.js `handle` wrapper | Inspector |
+| SEC-12 | Low | PBKDF2 100k iterations, no hash version | NOT STARTED | accounts.js:10 | Phase 2 (verify hosted limit first) |
+| SEC-13 | Low | Tokens in localStorage (CSP-dependent) | NOT STARTED | app.js:145-146 | Phase 3/8 |
+| SEC-14 | Low | KV eventual consistency on single use and revocation | NOT STARTED | accounts.js `verify`/`reset`, oauth state | Inspector decision |
+| SEC-15 | Low | `/account/paypal-sub` returns exception text | DEFERRED (payments excluded) | paypal-rest.js:49 | Phase 6 |
+| SEC-22 | Low | Register/forgot timing differs for known and unknown emails | NOT STARTED | accounts.js `register`/`forgot` | Phase 2 |
+| SEC-23 | Low | Length-only password policy | NOT STARTED | accounts.js `passwordShape` | Phase 2 |
+
+### 7.2 Updates to existing entries
+
+- **GAP-BK-EXP-1** (bearer-key expiry): restated as SEC-10, Medium, NOT STARTED. Design in `V2_PHASE1_MIGRATION_AND_RECOVERY_DESIGN.md` §4 (rotation endpoint, `khRetired`, no forced expiry without owner decision).
+- **Phase 0 corrections:**
+  - (a) B13 "no deletion route" is wrong. Deletion exists as `POST /doc/cancel` `{"action":"delete"}`, owner-checked in the coordinator (docs.js `cancelDoc`/`runLifecycle`). G9 is reduced to "retention rules and UI".
+  - (b) Phase 0 row A-05 (Google login DEPLOYED) overstated: before SEC-07 the browser could not store the session on the preview. It is now IMPLEMENTED/TESTED offline, pending a preview deploy and a real sign-in.
+- **G10** (no t334u security review) moves to IN PROGRESS: the review is written, Inspector review is pending.
+- **G11** (per-isolate limits): documented route by route (implementation report §6). Shared mechanism assessed, not built (SEC-11).
+
+### 7.3 Unresolved security risks (explicit, per the Phase 1 gate)
+
+All are open until fixed and accepted:
+- SEC-09 anonymous creation
+- SEC-10 non-expiring legacy keys
+- SEC-11 distributed login guessing (bounded by PBKDF2 cost and per-isolate IP limits)
+- SEC-12 iteration count
+- SEC-13 XSS-to-token exposure if CSP weakens
+- SEC-14 ~60 s revocation window
+- SEC-15 exception text on the PayPal claim route
+- SEC-22 enumeration by timing on register and forgot
+- SEC-23 weak-password acceptance

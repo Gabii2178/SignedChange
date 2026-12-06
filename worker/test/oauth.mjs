@@ -335,15 +335,15 @@ const browser = await begin();
 const browserToken = await jwt(claimsFor('google', browser, { sub: 'browser-user', email_verified: true, email: 'browser@example.com' }));
 codes.set('browser-code', browserToken);
 const page = await J(await app.dispatchFetch('http://w/account/oauth/google/callback?code=browser-code&state=' + encodeURIComponent(browser.body.state), { headers: { 'CF-Connecting-IP': '203.0.113.80' } }));
-const sessionMatch = /localStorage\.setItem\("sc_session","(v2s\.[^"]+)"\)/.exec(page.text);
+const sessionMatch = /data-session="(v2s\.[\w-]+\.[\w-]+)"/.exec(page.text);
 const browserMe = sessionMatch ? await J(await req('/account/me', { headers: S(sessionMatch[1]) })) : { body: {} };
-t('9 a browser callback stores only the session', page.status === 200 && page.text.includes('localStorage.setItem') && !!sessionMatch && browserMe.body.email === 'browser@example.com' && !page.text.includes('provider-access-token') && !page.text.includes(browserToken) && !page.text.includes('browser@example.com'));
+t('9 a browser callback stores only the session', page.status === 200 && page.text.includes('<script src="/account/oauth/done.js"></script>') && !/<script>[^<]/.test(page.text) && !!sessionMatch && browserMe.body.email === 'browser@example.com' && !page.text.includes('provider-access-token') && !page.text.includes(browserToken) && !page.text.includes('browser@example.com'));
 
 const formStart = await begin('apple');
 const formToken = await jwt(claimsFor('apple', formStart, { sub: 'form-user', email_verified: 'true', email: 'form@example.com' }));
 codes.set('form-code', formToken);
 const form = await J(await app.dispatchFetch('http://w/account/oauth/apple/callback', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'CF-Connecting-IP': '203.0.113.81' }, body: 'code=form-code&state=' + encodeURIComponent(formStart.body.state) + '&user=hidden-apple-user' }));
-t('9 an Apple form callback does not echo the provider body', form.status === 200 && form.text.includes('sc_session') && !form.text.includes('hidden-apple-user') && !form.text.includes(formToken) && !form.text.includes('provider-access-token'));
+t('9 an Apple form callback does not echo the provider body', form.status === 200 && /data-session="v2s\./.test(form.text) && !form.text.includes('hidden-apple-user') && !form.text.includes(formToken) && !form.text.includes('provider-access-token'));
 
 const appleKey = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
 const pkcs8 = await crypto.subtle.exportKey('pkcs8', appleKey.privateKey);

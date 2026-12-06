@@ -210,8 +210,23 @@ async function linkToken(req, env, h, acct) {
   return json({ ok: true, pro: await D.proStatus(env, { pro }) }, 200, h);
 }
 
+// Phase 1 (SEC-08): one generic JSON answer for any unexpected exception, instead of the platform's
+// HTML error page (no CORS headers, no JSON). Only the error class name is logged: never the message,
+// request body, headers or tokens.
 export default {
   async fetch(req, env) {
+    try { return await handle(req, env); }
+    catch (e) {
+      console.warn('sc-unhandled', (e && e.name) || 'Error');
+      let h = { 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
+      try { h = cors(env, req); } catch { /* keep the plain headers */ }
+      return json({ ok: false, error: 'Something went wrong on our side. Please try again.' }, 500, h);
+    }
+  },
+};
+
+async function handle(req, env) {
+  {
     const url = new URL(req.url);
     const ip = req.headers.get('CF-Connecting-IP') || 'local';
     const h = cors(env, req);
@@ -247,8 +262,8 @@ export default {
       if (P === '/account/identity/provider' && req.method === 'POST') return IDV.providerResult(req, env, h);
       if (P === '/doc/get' && req.method === 'GET') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.getForSigning(url, env, h); }
       if (P === '/doc/sign' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.signDoc(req, env, h, ip, ipHash); }
-      if (P === '/doc/pdf' && req.method === 'GET') { if (rateLimited('pdf:' + ip, DOC_LIMITS.pdfPerIp)) return tooMany(h, 'pdf:' + ip); return D.pdfResponse(req, url, env, h, ip); }
-      if (P === '/doc/status' && req.method === 'GET') return D.docStatus(req, url, env, h, ip);
+      if (P === '/doc/pdf' && req.method === 'GET') { if (rateLimited('pdf:' + ip, DOC_LIMITS.pdfPerIp)) return tooMany(h, 'pdf:' + ip); return D.pdfResponse(req, url, env, h, ip, principal); }
+      if (P === '/doc/status' && req.method === 'GET') return D.docStatus(req, url, env, h, ip, principal);
       if (P === '/doc/decline' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.declineDoc(req, env, h, ip, ipHash); }
       if (P === '/doc/templates' && req.method === 'GET') return D.templateCatalogue(req, env, h);
       if (P === '/doc/counter' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); const who = (await Accounts.readSession(env, req)) || await D.auth(req, env); if (!who && (req.headers.get('Authorization') || '').startsWith('Bearer ') && D.noteAuthFailure(ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.counterDoc(req, env, h, who); }
@@ -260,6 +275,7 @@ export default {
       if (P === '/account/reset' && req.method === 'POST') { if (rateLimited('reset:' + ip, 8)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return Accounts.reset(req, env, h); }
       if (P === '/account/verify' && req.method === 'POST') { if (rateLimited('ver:' + ip, 8)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return Accounts.verify(req, env, h); }
       if (P === '/account/oauth/providers' && req.method === 'GET') return Oauth.providers(req, env, h);
+      if (P === '/account/oauth/done.js' && req.method === 'GET') return Oauth.doneScript();
       { const om = /^\/account\/oauth\/(google|apple|microsoft)\/(start|callback)$/.exec(P); if (om) { if (rateLimited('oauth:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); const oauthSession = (await Accounts.readSession(env, req)) || await D.auth(req, env); return om[2] === 'start' ? Oauth.start(req, env, h, om[1], oauthSession) : Oauth.callback(req, env, h, om[1], oauthSession); } }
       // Same lookup as before (session, then bearer key), done once above for the rate limit.
       const acct = principal;
@@ -314,5 +330,5 @@ export default {
       return json({ ok: !!data }, data ? 200 : 403, h);
     }
     return json({ error: 'not found' }, 404, h);
-  },
-};
+  }
+}

@@ -11,6 +11,11 @@ const ITER = 100000;
 const VERIFY_MS = 24 * 3600 * 1000;
 const RESET_MS = 3600 * 1000;
 const SESSION_MS = 14 * 86400 * 1000;
+// Phase 1 (SEC-03): sliding renewal never extends a session past this absolute age.
+export const SESSION_MAX_AGE_MS = 90 * 86400 * 1000;
+// Phase 1 (SEC-02): at most this many live sessions per account. The index is what logout-all,
+// password reset and the session list walk, so a session must never fall out of it while still valid.
+export const SESSION_INDEX_MAX = 20;
 const GENERIC = 'Email or password was not accepted.';
 const FORGOT = 'If an account can be reset, the next step is email. Email delivery is not configured on this preview.';
 const REGISTERED = 'The account step was accepted. Email delivery is not configured on this preview. Nothing was sent.';
@@ -24,8 +29,10 @@ export async function hashPassword(password, salt) {
   const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ITER }, key, 256);
   return b64(new Uint8Array(bits));
 }
+// Phase 1 (SEC-05): a fixed dummy record so unknown emails cost the same PBKDF2 work as known ones.
+const DUMMY = { salt: 'AAAAAAAAAAAAAAAAAAAAAA==', ph: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' };
 async function passwordOk(password, stored) {
-  if (!stored || !stored.ph || !stored.salt) return false;
+  if (!stored || !stored.ph || !stored.salt) { await hashPassword(String(password || ''), unb64(DUMMY.salt)); return false; }
   const got = await hashPassword(password, unb64(stored.salt));
   const a = unb64(got), b = unb64(stored.ph);
   if (a.length !== b.length) return false;
@@ -120,7 +127,7 @@ export async function login(req, env, h) {
   if (!emailOk(email) || !passwordShape(b.password)) return fail;
   const id = await env.PAYMENTS.get(await emailKey(email));
   const acct = id && await env.PAYMENTS.get('acct:' + id, 'json');
-  if (!acct || !(await passwordOk(b.password, acct))) return fail;
+  if (!(await passwordOk(b.password, acct || null)) || !acct) return fail;
   if (!acct.emailVerified) {
     const issued = await issueToken(env, 'ver:', id, VERIFY_MS);
     await deliver(env, req, { to: email, subject: 'Confirm your SignedChange email', text: mailText(env, 'verify', issued.token), token: issued.token, kind: 'verify', acct: id, lang: b && b.lang });
@@ -139,22 +146,38 @@ export async function createSession(env, acct, req) {
   const ixKey = 'sessix:' + acct;
   const ix = (await env.PAYMENTS.get(ixKey, 'json')) || [];
   ix.push(id);
-  await env.PAYMENTS.put(ixKey, JSON.stringify(ix.slice(-20)));
+  await env.PAYMENTS.put(ixKey, JSON.stringify(await trimSessionIndex(env, ix)));
   return { token: `v2s.${id}.${secret}`, exp, id };
+}
+
+// SEC-02: keep the newest SESSION_INDEX_MAX ids and revoke every session that falls out of the index,
+// so no live session is left that logout, reset or the session list can no longer see.
+async function trimSessionIndex(env, ix) {
+  if (ix.length <= SESSION_INDEX_MAX) return ix;
+  const evicted = ix.slice(0, ix.length - SESSION_INDEX_MAX);
+  for (const old of evicted) {
+    const rec = await env.PAYMENTS.get('sess:' + old, 'json');
+    if (rec && !rec.revoked) { rec.revoked = true; rec.revokedReason = 'evicted'; await env.PAYMENTS.put('sess:' + old, JSON.stringify(rec), { expirationTtl: 86400 }); }
+  }
+  return ix.slice(-SESSION_INDEX_MAX);
+}
+function sessionTooOld(rec, now) {
+  const born = Date.parse(rec.created || '');
+  return !Number.isFinite(born) || now - born >= SESSION_MAX_AGE_MS;
 }
 
 export async function readSession(env, req) {
   const m = /^Bearer v2s\.([\w-]{20,40})\.([\w-]{40,80})$/.exec(req.headers.get('Authorization') || '');
   if (!m) return null;
   const rec = await env.PAYMENTS.get('sess:' + m[1], 'json');
-  if (!rec || rec.revoked || rec.exp <= Date.now()) return null;
+  if (!rec || rec.revoked || rec.exp <= Date.now() || sessionTooOld(rec, Date.now())) return null;
   const sh = await sha256hex('sess-v1:' + m[2]);
   if (sh.length !== rec.sh.length) return null;
   let r = 0;
   for (let i = 0; i < sh.length; i++) r |= sh.charCodeAt(i) ^ rec.sh.charCodeAt(i);
   if (r !== 0) return null;
   if (rec.exp - Date.now() < 7 * 86400 * 1000) {
-    rec.exp = Date.now() + SESSION_MS;
+    rec.exp = Math.min(Date.now() + SESSION_MS, Date.parse(rec.created) + SESSION_MAX_AGE_MS);
     await env.PAYMENTS.put('sess:' + m[1], JSON.stringify(rec), { expirationTtl: Math.ceil(SESSION_MS / 1000) });
   }
   const acct = await env.PAYMENTS.get('acct:' + rec.acct, 'json');
@@ -258,6 +281,12 @@ async function legacyOk(env, legacy) {
   return { id: m[1], acct, match: r === 0 };
 }
 
+async function ownsData(env, id, acct) {
+  if (acct && acct.pro) return true;
+  const listed = await env.PAYMENTS.list({ prefix: 'adoc:' + id + ':', limit: 1 });
+  return !!(listed && listed.keys && listed.keys.length);
+}
+
 export async function claim(req, env, h, session) {
   if (!session || !session.session) return json({ ok: false, error: 'Log in with a verified email before claiming a key.' }, 401, h);
   const current = await env.PAYMENTS.get('acct:' + session.id, 'json');
@@ -269,6 +298,9 @@ export async function claim(req, env, h, session) {
   if (old.emailVerified && old.email && old.email !== current.email) return json({ ok: false, error: 'That key is already linked to a different verified email. Nothing was moved.' }, 409, h);
   if (legacy.id === session.id && old.emailVerified) return json({ ok: true, already: true, id: legacy.id }, 200, h);
   if (old.email === current.email && old.emailVerified && old.ph && !old.kh) return json({ ok: true, already: true, id: legacy.id }, 200, h);
+  // Phase 1 (SEC-06): claiming retires the signed-in account into the legacy one. If the signed-in account
+  // already owns documents or a Pro entitlement, retiring it would strand them, so refuse and change nothing.
+  if (legacy.id !== session.id && await ownsData(env, session.id, current)) return json({ ok: false, error: 'claim-would-strand', message: 'This signed-in account already has its own documents or Pro access, so the key was not merged. Nothing was moved.' }, 409, h);
   old.email = current.email;
   old.emailVerified = true;
   old.ph = current.ph;
@@ -289,7 +321,7 @@ export async function claim(req, env, h, session) {
       await env.PAYMENTS.put('sessix:' + session.id, JSON.stringify(from));
       const to = (await env.PAYMENTS.get('sessix:' + legacy.id, 'json')) || [];
       to.push(session.session);
-      await env.PAYMENTS.put('sessix:' + legacy.id, JSON.stringify(to.slice(-20)));
+      await env.PAYMENTS.put('sessix:' + legacy.id, JSON.stringify(await trimSessionIndex(env, to)));
     }
   }
   await audit(env, legacy.id, 'claim');

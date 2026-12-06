@@ -1,0 +1,162 @@
+// Phase 1 security regression tests (SEC-01 .. SEC-08). Local Miniflare only: no network, no real
+// provider, no real email (MAIL_TRANSPORT=fake on host "w").
+import { Miniflare } from 'miniflare';
+import { readFileSync } from 'node:fs';
+import { BIND_COOKIE, bindCookieHeader, readBindCookie, sameDigest } from '../src/oauth-bind.mjs';
+
+const png = 'data:image/png;base64,' + readFileSync(new URL('./sig.png', import.meta.url)).toString('base64');
+const O = 'https://signedchange-app.surge.sh';
+const res = [];
+const t = (n, ok) => { res.push(!!ok); console.log((ok ? 'PASS ' : 'FAIL ') + n); };
+const base = { SITE_ORIGIN: O, RECEIVER_EMAIL: 'termschange@gmail.com', PRICE: '49.00', SUB_PRICE: '9.00', CURRENCY: 'USD', PAYPAL_VERIFY_URL: 'http://127.0.0.1:1/', TOKEN_SECRET: 't', MAIL_TRANSPORT: 'fake' };
+const mk = (extra = {}, opts = {}) => new Miniflare({ scriptPath: 'dist/worker.js', modules: true, kvNamespaces: ['PAYMENTS'], ...(opts.noDo ? {} : { durableObjects: { GIFT_LOCK: 'GiftLock' } }), bindings: { ...base, ...extra } });
+const J = async r => { const text = await r.text(); let body = {}; try { body = JSON.parse(text); } catch { body = {}; } return { status: r.status, body, text, headers: r.headers }; };
+const mf = mk();
+const kv = await mf.getKVNamespace('PAYMENTS');
+let n = 0;
+const req = (p, o = {}) => mf.dispatchFetch('http://w' + p, { method: o.method || 'GET', body: o.body, headers: { Origin: O, 'Content-Type': 'application/json', 'CF-Connecting-IP': o.ip || ('10.1.' + Math.floor(++n / 250) + '.' + (n % 250 + 1)), ...(o.headers || {}) } });
+const S = token => ({ Authorization: 'Bearer ' + token });
+const fields = { biz: 'Ada', contact: 'ada@example.com', client: 'Bob', clientContact: 'bob@example.com', job: 'Kitchen', desc: 'Phase 1 wording', price: '10.00', currency: 'USD', date: '2026-11-21', title: 'Phase1' };
+async function tokenFor(kind, to) {
+  const listed = await kv.list({ prefix: 'mailauth:' });
+  let best = null;
+  for (const key of listed.keys) { const row = JSON.parse(await kv.get(key.name)); if (row && row.kind === kind && row.to === to && (!best || row.at >= best.at)) best = row; }
+  return best ? best.token : '';
+}
+let ipSeq = 0;
+const freshIp = () => '192.0.2.' + (1 + (ipSeq++ % 250));
+async function verifiedUser(email, password = 'correct horse battery') {
+  await req('/account/register', { method: 'POST', body: JSON.stringify({ email, password }), ip: freshIp() });
+  await req('/account/verify', { method: 'POST', body: JSON.stringify({ token: await tokenFor('verify', email) }), ip: freshIp() });
+}
+const login = async (email, password = 'correct horse battery') => (await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email, password }), ip: freshIp() }))).body;
+async function publish(headers) {
+  const draft = (await J(await req('/doc/draft', { method: 'POST', headers, body: JSON.stringify({ v: 3, template: 'custom', fields }) }))).body;
+  const sent = (await J(await req('/doc/send', { method: 'POST', headers, body: JSON.stringify({ v: 3, template: 'custom', d: draft.id, baseHash: draft.hash, fields, creatorSig: png }) }))).body;
+  return { id: draft.id, sent };
+}
+
+// ---- SEC-01: a signed-in (session) owner can read their own PDF/status; nobody else can ----
+await verifiedUser('owner1@example.com');
+const s1 = (await login('owner1@example.com')).session;
+const doc1 = await publish(S(s1));
+const pdf = await req('/doc/pdf?d=' + doc1.id, { headers: S(s1) });
+const st = await J(await req('/doc/status?d=' + doc1.id, { headers: S(s1) }));
+t('SEC-01 session owner downloads own PDF (' + pdf.status + ')', doc1.sent.ok === true && pdf.status === 200 && (pdf.headers.get('Content-Type') || '').includes('application/pdf'));
+t('SEC-01 session owner reads own status (' + st.status + ')', st.status === 200 && st.body.ok === true && st.body.status === 'pending');
+await verifiedUser('other1@example.com');
+const s2 = (await login('other1@example.com')).session;
+const otherPdf = await req('/doc/pdf?d=' + doc1.id, { headers: S(s2) });
+const otherSt = await req('/doc/status?d=' + doc1.id, { headers: S(s2) });
+const anonPdf = await req('/doc/pdf?d=' + doc1.id);
+t('SEC-01 another session and no credential get 404 (' + otherPdf.status + '/' + otherSt.status + '/' + anonPdf.status + ')', otherPdf.status === 404 && otherSt.status === 404 && anonPdf.status === 404);
+const ipFixed = '203.0.113.200';
+const codes = [];
+for (let i = 0; i < 12; i++) codes.push((await req('/doc/status?d=' + doc1.id, { headers: S(s1), ip: ipFixed })).status);
+t('SEC-01 repeated valid-session reads are not counted as failed logins (' + [...new Set(codes)].join(',') + ')', codes.every(c => c === 200));
+const legacy = (await J(await req('/account/new', { method: 'POST' }))).body;
+const doc2 = await publish(S(legacy.id + '.' + legacy.key));
+const keyPdf = await req('/doc/pdf?d=' + doc2.id, { headers: S(legacy.id + '.' + legacy.key) });
+t('SEC-01 legacy bearer-key owner still downloads own PDF (' + keyPdf.status + ')', keyPdf.status === 200);
+const badIp = '203.0.113.201'; const bad = [];
+for (let i = 0; i < 10; i++) bad.push((await req('/doc/pdf?d=' + doc2.id, { headers: S(legacy.id + '.' + 'x'.repeat(43)), ip: badIp })).status);
+t('SEC-01 a wrong bearer key still hits the auth-failure limit (' + bad.join(',') + ')', bad.slice(0, 8).every(c => c === 404) && bad.slice(8).every(c => c === 429));
+
+// ---- SEC-02: no live session falls out of the session index ----
+await verifiedUser('many@example.com');
+const toks = [];
+for (let i = 0; i < 22; i++) toks.push((await login('many@example.com')).session);
+const firstMe = await req('/account/me', { headers: S(toks[0]) });
+const secondMe = await req('/account/me', { headers: S(toks[1]) });
+const lastMe = await req('/account/me', { headers: S(toks[21]) });
+const list = (await J(await req('/account/sessions', { headers: S(toks[21]) }))).body;
+t('SEC-02 sessions evicted from the index are revoked (' + firstMe.status + '/' + secondMe.status + '/' + lastMe.status + ')', firstMe.status === 401 && secondMe.status === 401 && lastMe.status === 200);
+t('SEC-02 the session list holds at most 20 live sessions (' + (list.sessions || []).length + ')', list.ok === true && list.sessions.length === 20);
+await req('/account/forgot', { method: 'POST', body: JSON.stringify({ email: 'many@example.com' }), ip: freshIp() });
+await req('/account/reset', { method: 'POST', body: JSON.stringify({ token: await tokenFor('reset', 'many@example.com'), password: 'a brand new password' }), ip: freshIp() });
+const after = await Promise.all(toks.map(tk => req('/account/me', { headers: S(tk) }).then(r => r.status)));
+t('SEC-02 password reset leaves no session alive (' + [...new Set(after)].join(',') + ')', after.every(c => c === 401));
+
+// ---- SEC-03: absolute session age ----
+await verifiedUser('aged@example.com');
+const aged = (await login('aged@example.com')).session;
+const sid = aged.split('.')[1];
+const rec = JSON.parse(await kv.get('sess:' + sid));
+await kv.put('sess:' + sid, JSON.stringify({ ...rec, created: new Date(Date.now() - 91 * 86400e3).toISOString(), exp: Date.now() + 10 * 86400e3 }));
+const agedMe = await req('/account/me', { headers: S(aged) });
+t('SEC-03 a session older than 90 days is refused even if not expired (' + agedMe.status + ')', agedMe.status === 401);
+const near = (await login('aged@example.com')).session;
+const nid = near.split('.')[1];
+const nrec = JSON.parse(await kv.get('sess:' + nid));
+const born = Date.now() - 85 * 86400e3;
+await kv.put('sess:' + nid, JSON.stringify({ ...nrec, created: new Date(born).toISOString(), exp: Date.now() + 2 * 86400e3 }));
+const nearMe = await req('/account/me', { headers: S(near) });
+const renewed = JSON.parse(await kv.get('sess:' + nid));
+t('SEC-03 sliding renewal is capped at 90 days from creation (' + nearMe.status + ')', nearMe.status === 200 && renewed.exp <= born + 90 * 86400e3 + 1000);
+
+// ---- SEC-05: unknown email costs the same password work as a wrong password ----
+const timeIt = async body => { const t0 = performance.now(); await req('/account/login', { method: 'POST', body: JSON.stringify(body), ip: freshIp() }); return performance.now() - t0; };
+let known = 0, unknown = 0;
+for (let i = 0; i < 4; i++) { known += await timeIt({ email: 'owner1@example.com', password: 'wrong password xx' }); unknown += await timeIt({ email: 'nobody' + i + '@example.com', password: 'wrong password xx' }); }
+const wrongBody = (await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'owner1@example.com', password: 'wrong password xx' }), ip: freshIp() }))).body;
+const unknownBody = (await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'nobody@example.com', password: 'wrong password xx' }), ip: freshIp() }))).body;
+t('SEC-05 unknown and wrong-password logins share one answer', JSON.stringify(wrongBody) === JSON.stringify(unknownBody));
+t('SEC-05 unknown-email login does comparable hashing work (known ' + Math.round(known / 4) + ' ms, unknown ' + Math.round(unknown / 4) + ' ms)', unknown >= known * 0.5);
+
+// ---- SEC-06: a claim that would strand the signed-in account's own data is refused ----
+const legacy2 = (await J(await req('/account/new', { method: 'POST' }))).body;
+const legacyDoc = await publish(S(legacy2.id + '.' + legacy2.key));
+const ownDoc = (await J(await req('/doc/draft', { method: 'POST', headers: S(s1), body: JSON.stringify({ v: 3, template: 'custom', fields }) }))).body;
+const refused = await J(await req('/account/claim', { method: 'POST', headers: S(s1), body: JSON.stringify({ legacy: legacy2.id + '.' + legacy2.key }) }));
+const keyStill = await J(await req('/account/me', { headers: S(legacy2.id + '.' + legacy2.key) }));
+const sessStill = await J(await req('/account/me', { headers: S(s1) }));
+const ownStill = await req('/doc/draft?d=' + ownDoc.id, { headers: S(s1) });
+t('SEC-06 claim into an account that owns documents is refused (' + refused.status + ')', refused.status === 409 && refused.body.error === 'claim-would-strand');
+t('SEC-06 nothing moved: key, session and both accounts\' documents still work', keyStill.status === 200 && keyStill.body.ok === true && sessStill.status === 200 && ownStill.status === 200 && legacyDoc.sent.ok === true);
+await verifiedUser('fresh@example.com');
+const sf = (await login('fresh@example.com')).session;
+const okClaim = await J(await req('/account/claim', { method: 'POST', headers: S(sf), body: JSON.stringify({ legacy: legacy2.id + '.' + legacy2.key }) }));
+const claimedPdf = await req('/doc/pdf?d=' + legacyDoc.id, { headers: S(sf) });
+t('SEC-06 claim into a fresh account still works and keeps the legacy id (' + okClaim.status + ')', okClaim.status === 200 && okClaim.body.id === legacy2.id);
+t('SEC-06 after claim the session owner can download the legacy PDF (' + claimedPdf.status + ')', claimedPdf.status === 200);
+
+// ---- SEC-04: OAuth state is bound to the starting browser (real-provider path, no network) ----
+t('SEC-04 cookie helper sets __Host-, Secure, HttpOnly, SameSite=None, Path=/', /^__Host-sc_oauth=abc; Path=\/; Max-Age=600; Secure; HttpOnly; SameSite=None$/.test(bindCookieHeader('abc')) && BIND_COOKIE === '__Host-sc_oauth');
+t('SEC-04 cookie parser ignores other cookies and malformed values', readBindCookie('a=1; __Host-sc_oauth=' + 'x'.repeat(32) + '; b=2') === 'x'.repeat(32) && readBindCookie('__Host-sc_oauth=bad value;') === '' && readBindCookie('') === '' && readBindCookie('sc_oauth=' + 'x'.repeat(32)) === '');
+t('SEC-04 digest compare is exact', sameDigest('ab', 'ab') && !sameDigest('ab', 'ac') && !sameDigest('ab', 'abc') && !sameDigest('', ''));
+const real = mk({ SITE_ORIGIN: 'https://signedchange.com', ENVIRONMENT: 'preview', GOOGLE_CLIENT_ID: 'preview-client', GOOGLE_CLIENT_SECRET: 'preview-secret-not-real' });
+const rkv = await real.getKVNamespace('PAYMENTS');
+const started = await real.dispatchFetch('https://signedchange.com/account/oauth/google/start', { redirect: 'manual', headers: { 'CF-Connecting-IP': '198.51.100.250' } });
+const setCookie = started.headers.get('Set-Cookie') || '';
+const loc = started.headers.get('Location') || '';
+const state = new URL(loc || 'https://x/').searchParams.get('state') || '';
+const bindVal = (/__Host-sc_oauth=([\w-]+)/.exec(setCookie) || [])[1] || '';
+const stateKey = 'oauthst:' + [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('state:' + state)))].map(b => b.toString(16).padStart(2, '0')).join('');
+const row = JSON.parse((await rkv.get(stateKey)) || '{}');
+t('SEC-04 start sets the binding cookie and stores only its hash', started.status === 302 && loc.startsWith('https://accounts.google.com/') && bindVal.length >= 20 && /Secure; HttpOnly; SameSite=None/.test(setCookie) && typeof row.bind === 'string' && row.bind.length === 64 && !JSON.stringify(row).includes(bindVal));
+const jsonStart = await real.dispatchFetch('https://signedchange.com/account/oauth/google/start', { headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.251' } });
+t('SEC-04 the JSON start used by the app also sets the cookie', jsonStart.status === 200 && /__Host-sc_oauth=[\w-]{20,}/.test(jsonStart.headers.get('Set-Cookie') || ''));
+const noCookie = await J(await real.dispatchFetch('https://signedchange.com/account/oauth/google/callback?code=x&state=' + encodeURIComponent(state), { headers: { 'CF-Connecting-IP': '198.51.100.252' } }));
+const replayRow = await rkv.get(stateKey);
+t('SEC-04 a callback from a different browser (no cookie) is refused and the state is spent (' + noCookie.status + ')', noCookie.status === 401 && !noCookie.text.includes('data-session') && replayRow === null);
+const s2start = await real.dispatchFetch('https://signedchange.com/account/oauth/google/start', { redirect: 'manual', headers: { 'CF-Connecting-IP': '198.51.100.253' } });
+const state2 = new URL(s2start.headers.get('Location') || 'https://x/').searchParams.get('state') || '';
+const wrongCookie = await J(await real.dispatchFetch('https://signedchange.com/account/oauth/google/callback?code=x&state=' + encodeURIComponent(state2), { headers: { 'CF-Connecting-IP': '198.51.100.254', Cookie: '__Host-sc_oauth=' + 'y'.repeat(32) } }));
+t('SEC-04 a callback with another browser\'s cookie is refused (' + wrongCookie.status + ')', wrongCookie.status === 401 && !wrongCookie.text.includes('data-session'));
+await real.dispose();
+
+// ---- SEC-07: OAuth completion works under a script-src 'self' CSP ----
+const done = await req('/account/oauth/done.js');
+const doneText = await done.text();
+t('SEC-07 completion script is same-origin JavaScript with nosniff', done.status === 200 && (done.headers.get('Content-Type') || '').startsWith('text/javascript') && done.headers.get('X-Content-Type-Options') === 'nosniff' && doneText.includes('localStorage.setItem("sc_session"'));
+t('SEC-07 completion script accepts only a session-shaped value', doneText.includes('/^v2s\\.[\\w-]+\\.[\\w-]+$/'));
+
+// ---- SEC-08: unexpected exceptions give one generic JSON 500, never a stack or message ----
+const broken = mk({}, { noDo: true });
+const crash = await J(await broken.dispatchFetch('http://w/account/new', { method: 'POST', headers: { Origin: O, 'CF-Connecting-IP': '198.51.100.9' } }));
+t('SEC-08 an internal exception is a generic JSON 500 with CORS (' + crash.status + ')', crash.status === 500 && crash.body.ok === false && crash.body.error === 'Something went wrong on our side. Please try again.' && crash.headers.get('Access-Control-Allow-Origin') === O && !/TypeError|undefined|stack|at /.test(crash.text));
+await broken.dispose();
+
+await mf.dispose();
+console.log(res.filter(Boolean).length + '/' + res.length);
+process.exit(res.every(Boolean) ? 0 : 1);
