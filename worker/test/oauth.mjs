@@ -242,6 +242,13 @@ const me2 = await J(await req('/account/me', { headers: S(notMerged.body.session
 const holder = await kv.get('em:' + await sha256hex('email-v1:plain@example.com'));
 t('5 an unverified provider email does not take the password account', reg.body.ok === true && notMerged.body.ok === true && me2.body.email !== 'plain@example.com' && me2.body.hasPassword !== true && !!holder);
 
+const pre = await J(await req('/account/register', { method: 'POST', body: JSON.stringify({ email: 'preacct@example.com', password: 'attacker password here' }) }));
+const preStart = await begin();
+const preLinked = await finish('google', preStart, { email: 'preacct@example.com', email_verified: true, sub: 'preacct-sub' });
+const preMe = await J(await req('/account/me', { headers: S(preLinked.body.session) }));
+const prePw = await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'preacct@example.com', password: 'attacker password here' }) }));
+t('5 SEC-30 Google takes over an unverified password account and drops the attacker password', pre.body.ok === true && preLinked.body.ok === true && preLinked.body.linked === true && preMe.body.ok === true && preMe.body.email === 'preacct@example.com' && preMe.body.hasPassword === false && prePw.body.ok === false);
+
 const listed = await kv.list({ prefix: 'mailauth:' });
 let code = '';
 for (const key of listed.keys) { const row = JSON.parse(await kv.get(key.name)); if (row && row.kind === 'verify' && row.to === 'plain@example.com') code = row.token; }
@@ -252,7 +259,10 @@ const link = await begin();
 const linked = await finish('google', link, { email: 'plain@example.com', email_verified: 'true', sub: 'verified-sub' });
 const me3 = await J(await req('/account/me', { headers: S(linked.body.session) }));
 const stillThere = (me3.body.docs || []).some(d => d.id === draft.body.id);
-t('5 a verified provider email links to the verified password account', linked.body.ok === true && linked.body.linked === true && linked.body.created === false && me3.body.email === 'plain@example.com' && me3.body.hasPassword === true && stillThere);
+t('5 a verified provider email links to the verified password account', linked.body.ok === true && linked.body.linked === true && linked.body.created === false && me3.body.email === 'plain@example.com' && me3.body.hasPassword === false && stillThere);
+const afterLinkPassword = await J(await req('/account/login', { method: 'POST', body: JSON.stringify({ email: 'plain@example.com', password: 'correct horse battery' }) }));
+const oldPwSession = await req('/account/me', { headers: S(passwordLogin.body.session) });
+t('5 SEC-30 a cold Google link invalidates the password and existing sessions', afterLinkPassword.body.ok === false && oldPwSession.status === 401 && me3.body.ok === true);
 
 const acctId = holder;
 const beforePro = JSON.parse(await kv.get('acct:' + acctId));
@@ -338,6 +348,14 @@ const page = await J(await app.dispatchFetch('http://w/account/oauth/google/call
 const sessionMatch = /data-session="(v2s\.[\w-]+\.[\w-]+)"/.exec(page.text);
 const browserMe = sessionMatch ? await J(await req('/account/me', { headers: S(sessionMatch[1]) })) : { body: {} };
 t('9 a browser callback stores only the session', page.status === 200 && page.text.includes('<script src="/account/oauth/done.js"></script>') && !/<script>[^<]/.test(page.text) && !!sessionMatch && browserMe.body.email === 'browser@example.com' && !page.text.includes('provider-access-token') && !page.text.includes(browserToken) && !page.text.includes('browser@example.com'));
+
+// S2-F1: the one-time hand-off value given at start comes back on the completion page (and only there).
+const hnV = 'Zx9Qw3Er5Ty7Ui1Op2As';
+const hnBegin = await J(await req('/account/oauth/google/start?n=' + hnV));
+const hnTok = await jwt(claimsFor('google', hnBegin, { sub: 'handoff-user', email_verified: true, email: 'handoff@example.com' }));
+codes.set('handoff-code', hnTok);
+const hnPage = await J(await app.dispatchFetch('http://w/account/oauth/google/callback?code=handoff-code&state=' + encodeURIComponent(hnBegin.body.state), { headers: { 'CF-Connecting-IP': '203.0.113.81' } }));
+t('9 the completion page carries the start request\'s hand-off value and nothing else new', hnPage.status === 200 && hnPage.text.includes('data-handoff="' + hnV + '"') && !page.text.includes(hnV) && /data-handoff=""/.test(page.text));
 
 const formStart = await begin('apple');
 const formToken = await jwt(claimsFor('apple', formStart, { sub: 'form-user', email_verified: 'true', email: 'form@example.com' }));

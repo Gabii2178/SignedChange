@@ -22,7 +22,8 @@ const lines = (group, name, cwd, file) => ({ group, name, cwd, argv: [file], kin
 const SUITES = [
   ...['run', 'accounts', 'oauth', 'access', 'lifecycle', 'lifecycle-draft', 'reliability', 'confirming', 'phase4', 'phase5',
     'trust', 'three-fixes', 'm5-audit', 'phase-e', 'email', 'email-phase-c', 'email-r6', 'rate-limit', 'compare-render',
-    'v2', 'v3', 'gift', 'phase-g', 'phase1-security'].map(n => lines('worker', n, W, 'test/' + n + '.mjs')),
+    'v2', 'v3', 'gift', 'phase-g', 'phase1-security', 'ratelimit-shared', 'phase1-testing-gaps',
+    'phase1-claim-oauth-regressions', 'phase1-session-race-regressions', 'phase1-testing-defects'].map(n => lines('worker', n, W, 'test/' + n + '.mjs')),
   { group: 'worker', name: 'sign-race', cwd: W, argv: ['test/sign-race.mjs'], kind: 'ratio', re: /^(\d+)\/(\d+) simultaneous signs kept one fingerprint/m },
   ...['life', 'smartsub', 'billing-d1', 'billing-phase2', 'billing-phase5', 'billing-ops'].map(n => lines('payment-local', n, W, 'test/' + n + '.mjs')),
   lines('ops', 'ops-access', W, 'src/ops/tests/ops-access.test.mjs'),
@@ -39,6 +40,7 @@ const SUITES = [
   lines('browser', 'phase-d-ui', ROOT, 'site/test/phase-d-ui.mjs'),
   lines('browser', 'owner-approval', ROOT, 'site/test/owner-approval.mjs'),
   lines('browser', 'preview-network', ROOT, 'site/test/preview-network.mjs'),
+  lines('browser', 'oauth-handoff-browser', ROOT, 'site/test/oauth-handoff-browser.mjs'),
   lines('browser', 'm4-browser', ROOT, 'site/test/m4-browser.mjs'),
   { ...lines('browser', 'm4-browser-shared-ip', ROOT, 'site/test/m4-browser.mjs'), env: { SC_M4_SHARED_IP: '1' } },
 ];

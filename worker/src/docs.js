@@ -33,7 +33,7 @@ export async function auth(req, env) {
   const m = /^Bearer ([\w-]{20,40})\.([\w-]{40,60})$/.exec(req.headers.get('Authorization') || '');
   if (!m) return null;
   const acct = await env.PAYMENTS.get('acct:' + m[1], 'json');
-  if (!acct || !acct.kh) return null;
+  if (!acct || !acct.kh || acct.retiredInto) return null;
   const h = await sha256hex('acct-v1:' + m[2]);
   if (h.length !== acct.kh.length) return null;
   let r = 0; for (let i = 0; i < h.length; i++) r |= h.charCodeAt(i) ^ acct.kh.charCodeAt(i);
@@ -53,7 +53,8 @@ export async function blockedAuth(req, env, ip, principal) {
 export async function newAccount(env, ipHash, h) {
   const day = new Date().toISOString().slice(0, 10);
   const r = await lock(env, `newacct:${ipHash}:${day}`, { op: 'use', limit: NEW_ACCT_PER_IP_DAY });
-  if (!r.ok) return json({ ok: false, error: 'Too many new accounts from this network today.' }, 429, h);
+  // Phase 1: Retry-After = seconds until the per-day bucket (UTC date) rolls over.
+  if (!r.ok) return json({ ok: false, error: 'Too many new accounts from this network today.' }, 429, { ...h, 'Retry-After': String(Math.max(1, Math.ceil((Date.parse(day + 'T00:00:00Z') + 86400e3 - Date.now()) / 1000))) });
   const id = rand(18), key = rand(32);
   await env.PAYMENTS.put('acct:' + id, JSON.stringify({ kh: await sha256hex('acct-v1:' + key), created: new Date().toISOString(), pro: null }));
   return json({ ok: true, id, key }, 200, h);
@@ -1307,7 +1308,7 @@ async function authoritativeDoc(env, id) {
   return { doc, lifeStatus: gate.terminalStatus || doc.status };
 }
 export async function pdfResponse(req, url, env, h, ip, principal) {
-  if (await blockedAuth(req, env, ip, principal)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h);
+  if (await blockedAuth(req, env, ip, principal)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, { ...h, 'Retry-After': '60' });
   const d = url.searchParams.get('d'); if (!ID.test(d || '')) return json({ ok: false, error: 'Not found.' }, 404, h);
   const view = await authoritativeDoc(env, d);
   if (view.confirming) return json({ ok: false, code: 'confirming', error: view.error }, 409, h);
@@ -1319,7 +1320,7 @@ export async function pdfResponse(req, url, env, h, ip, principal) {
   return new Response(bytes, { status: 200, headers: { ...h, 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${name}"`, 'Access-Control-Expose-Headers': 'Content-Disposition' } });
 }
 export async function docStatus(req, url, env, h, ip, principal) {
-  if (await blockedAuth(req, env, ip, principal)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h);
+  if (await blockedAuth(req, env, ip, principal)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, { ...h, 'Retry-After': '60' });
   const d = url.searchParams.get('d'); if (!ID.test(d || '')) return json({ ok: false, error: 'Not found.' }, 404, h);
   const hinted = await env.PAYMENTS.get('doc:' + d, 'json');
   const viewShaped = /^[\w-]{30,40}$/.test(url.searchParams.get('v') || '');

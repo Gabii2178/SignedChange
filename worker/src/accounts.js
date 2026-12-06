@@ -7,7 +7,15 @@ import { renderTemplate } from './email-templates.js';
 import { sha256hex, rand } from './docs.js';
 
 const enc = new TextEncoder();
-const ITER = 100000;
+// Hosted Cloudflare Workers has long capped WebCrypto PBKDF2 at 100,000 iterations
+// (cloudflare/workerd#1346; production still reported as capped in 2026). Local
+// workerd may allow more. New hashes stay at this cap so they verify on the hosted
+// runtime. Records store `alg` and `iter` so a later increase can still check and
+// upgrade older hashes on login.
+export const HASH_ALG = 'pbkdf2-sha256';
+export const PBKDF2_ITERATIONS = 100000;
+export const PBKDF2_HOSTED_CAP = 100000;
+const ITER = PBKDF2_ITERATIONS;
 const VERIFY_MS = 24 * 3600 * 1000;
 const RESET_MS = 3600 * 1000;
 const SESSION_MS = 14 * 86400 * 1000;
@@ -24,16 +32,38 @@ const b64 = bytes => btoa(String.fromCharCode(...bytes));
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const json = (o, s, h) => new Response(JSON.stringify(o), { status: s, headers: h });
 
-export async function hashPassword(password, salt) {
+export async function hashPassword(password, salt, iterations = ITER) {
+  const iter = Number(iterations);
+  if (!Number.isInteger(iter) || iter < 1) throw new TypeError('invalid PBKDF2 iteration count');
   const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ITER }, key, 256);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, key, 256);
   return b64(new Uint8Array(bits));
+}
+function storedIterations(stored) {
+  if (stored && stored.iter != null) {
+    const iter = Number(stored.iter);
+    if (Number.isInteger(iter) && iter >= 1 && iter <= PBKDF2_HOSTED_CAP) return iter;
+    return 0;
+  }
+  return ITER; // records written before the version field
+}
+function hashNeedsUpgrade(stored) {
+  return stored.alg !== HASH_ALG || stored.iter !== ITER;
+}
+async function writePassword(acct, password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  acct.salt = b64(salt);
+  acct.ph = await hashPassword(password, salt, ITER);
+  acct.alg = HASH_ALG;
+  acct.iter = ITER;
 }
 // Phase 1 (SEC-05): a fixed dummy record so unknown emails cost the same PBKDF2 work as known ones.
 const DUMMY = { salt: 'AAAAAAAAAAAAAAAAAAAAAA==', ph: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' };
 async function passwordOk(password, stored) {
-  if (!stored || !stored.ph || !stored.salt) { await hashPassword(String(password || ''), unb64(DUMMY.salt)); return false; }
-  const got = await hashPassword(password, unb64(stored.salt));
+  if (!stored || !stored.ph || !stored.salt) { await hashPassword(String(password || ''), unb64(DUMMY.salt), ITER); return false; }
+  const iter = storedIterations(stored);
+  if (!iter) { await hashPassword(String(password || ''), unb64(DUMMY.salt), ITER); return false; }
+  const got = await hashPassword(password, unb64(stored.salt), iter);
   const a = unb64(got), b = unb64(stored.ph);
   if (a.length !== b.length) return false;
   let r = 0;
@@ -90,6 +120,22 @@ function publicMail(mode, noneMessage, readyMessage) {
   return { ok: true, delivery: 'pending', emailed: false, message: readyMessage };
 }
 const CHECK_MAIL = 'If this address can receive mail, check your inbox for the next step.';
+// Cap confirm/reset mail per address (Phase B carry-forward). Public responses stay the same when the cap is hit.
+export const MAIL_PER_EMAIL_MAX = 5;
+export const MAIL_PER_EMAIL_MS = 3600 * 1000;
+async function takeMailSlot(env, email) {
+  const key = 'rl:mail:' + await sha256hex('mail-cap-v1:' + email);
+  const now = Date.now();
+  const row = await env.PAYMENTS.get(key, 'json');
+  if (!row || !Number.isFinite(row.t) || now - row.t >= MAIL_PER_EMAIL_MS) {
+    await env.PAYMENTS.put(key, JSON.stringify({ n: 1, t: now }), { expirationTtl: Math.ceil(MAIL_PER_EMAIL_MS / 1000) });
+    return true;
+  }
+  if (row.n >= MAIL_PER_EMAIL_MAX) return false;
+  row.n += 1;
+  await env.PAYMENTS.put(key, JSON.stringify(row), { expirationTtl: Math.ceil((MAIL_PER_EMAIL_MS - (now - row.t)) / 1000) || 60 });
+  return true;
+}
 async function issueToken(env, prefix, acct, ms) {
   const token = rand(32);
   const hash = await sha256hex(prefix + token);
@@ -101,8 +147,22 @@ async function issueToken(env, prefix, acct, ms) {
   return { token, hash };
 }
 
+
+// DEF-1: req.json() succeeds for `null`, arrays, and numbers; reading fields then throws
+// and SEC-08 turns it into a 500. Invalid JSON still takes each handler's existing path.
+async function readJsonBody(req) {
+  try { return { body: await req.json(), parsed: true }; }
+  catch { return { body: undefined, parsed: false }; }
+}
+function isPlainObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
 export async function register(req, env, h) {
-  let b; try { b = await req.json(); } catch { return json(publicMail(mailMode(env, req), REGISTERED, CHECK_MAIL), 200, h); }
+  const parsed = await readJsonBody(req);
+  if (!parsed.parsed) return json(publicMail(mailMode(env, req), REGISTERED, CHECK_MAIL), 200, h);
+  if (!isPlainObject(parsed.body)) return json({ ok: false, error: 'Bad request.' }, 400, h);
+  const b = parsed.body;
   const email = normEmail(b.email);
   if (!emailOk(email) || !passwordShape(b.password)) return json({ ok: false, error: 'Use an email address and a password of at least 10 characters.' }, 400, h);
   const key = await emailKey(email);
@@ -110,18 +170,23 @@ export async function register(req, env, h) {
   const mode = mailMode(env, req);
   if (existing) return json(publicMail(mode, REGISTERED, CHECK_MAIL), 200, h);
   const id = rand(18);
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const ph = await hashPassword(b.password, salt);
-  await env.PAYMENTS.put('acct:' + id, JSON.stringify({ email, emailVerified: false, salt: b64(salt), ph, created: new Date().toISOString(), pro: null }));
+  const rec = { email, emailVerified: false, created: new Date().toISOString(), pro: null };
+  await writePassword(rec, b.password);
+  await env.PAYMENTS.put('acct:' + id, JSON.stringify(rec));
   await env.PAYMENTS.put(key, id);
-  const issued = await issueToken(env, 'ver:', id, VERIFY_MS);
-  await deliver(env, req, { to: email, subject: 'Confirm your SignedChange email', text: mailText(env, 'verify', issued.token), token: issued.token, kind: 'verify', acct: id, lang: b && b.lang });
+  if (await takeMailSlot(env, email)) {
+    const issued = await issueToken(env, 'ver:', id, VERIFY_MS);
+    await deliver(env, req, { to: email, subject: 'Confirm your SignedChange email', text: mailText(env, 'verify', issued.token), token: issued.token, kind: 'verify', acct: id, lang: b && b.lang });
+  }
   await audit(env, id, 'register');
   return json(publicMail(mode, REGISTERED, CHECK_MAIL), 200, h);
 }
 
 export async function login(req, env, h) {
-  let b; try { b = await req.json(); } catch { return json({ ok: false, error: GENERIC }, 401, h); }
+  const parsed = await readJsonBody(req);
+  if (!parsed.parsed) return json({ ok: false, error: GENERIC }, 401, h);
+  if (!isPlainObject(parsed.body)) return json({ ok: false, error: 'Bad request.' }, 400, h);
+  const b = parsed.body;
   const email = normEmail(b.email);
   const fail = json({ ok: false, error: GENERIC }, 401, h);
   if (!emailOk(email) || !passwordShape(b.password)) return fail;
@@ -129,9 +194,17 @@ export async function login(req, env, h) {
   const acct = id && await env.PAYMENTS.get('acct:' + id, 'json');
   if (!(await passwordOk(b.password, acct || null)) || !acct) return fail;
   if (!acct.emailVerified) {
-    const issued = await issueToken(env, 'ver:', id, VERIFY_MS);
-    await deliver(env, req, { to: email, subject: 'Confirm your SignedChange email', text: mailText(env, 'verify', issued.token), token: issued.token, kind: 'verify', acct: id, lang: b && b.lang });
-    return json({ ...publicMail(mailMode(env, req), REGISTERED, CHECK_MAIL), ok: false, error: 'email-unverified' }, 403, h);
+    // Same public body as a wrong password so a correct password cannot be used to
+    // distinguish an unverified account (Phase B enumeration finding). Resend still runs.
+    if (await takeMailSlot(env, email)) {
+      const issued = await issueToken(env, 'ver:', id, VERIFY_MS);
+      await deliver(env, req, { to: email, subject: 'Confirm your SignedChange email', text: mailText(env, 'verify', issued.token), token: issued.token, kind: 'verify', acct: id, lang: b && b.lang });
+    }
+    return fail;
+  }
+  if (hashNeedsUpgrade(acct)) {
+    await writePassword(acct, b.password);
+    await env.PAYMENTS.put('acct:' + id, JSON.stringify(acct));
   }
   const session = await createSession(env, id, req);
   await audit(env, id, 'login');
@@ -143,23 +216,73 @@ export async function createSession(env, acct, req) {
   const exp = Date.now() + SESSION_MS;
   const rec = { acct, sh: await sha256hex('sess-v1:' + secret), exp, created: new Date().toISOString(), ua: String(req.headers.get('User-Agent') || '').slice(0, 160) };
   await env.PAYMENTS.put('sess:' + id, JSON.stringify(rec), { expirationTtl: Math.ceil(SESSION_MS / 1000) });
-  const ixKey = 'sessix:' + acct;
-  const ix = (await env.PAYMENTS.get(ixKey, 'json')) || [];
-  ix.push(id);
-  await env.PAYMENTS.put(ixKey, JSON.stringify(await trimSessionIndex(env, ix)));
+  await addToSessionIndex(env, acct, id);
   return { token: `v2s.${id}.${secret}`, exp, id };
+}
+
+function uniqueSessionIds(ids) {
+  const seen = new Set();
+  const out = [];
+  for (const id of ids) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+// SEC-26: re-read and merge so a parallel login is less likely to drop this id from sessix.
+// A residual last-write race remains on KV; revokeAll also bumps acct.sva so a dropped
+// session still dies on password reset (see readSession).
+async function addToSessionIndex(env, acct, id) {
+  const ixKey = 'sessix:' + acct;
+  const ix = uniqueSessionIds((await env.PAYMENTS.get(ixKey, 'json')) || []);
+  if (!ix.includes(id)) ix.push(id);
+  await env.PAYMENTS.put(ixKey, JSON.stringify(await trimSessionIndex(env, ix)));
+  const again = uniqueSessionIds((await env.PAYMENTS.get(ixKey, 'json')) || []);
+  if (!again.includes(id)) {
+    again.push(id);
+    await env.PAYMENTS.put(ixKey, JSON.stringify(await trimSessionIndex(env, again)));
+  }
 }
 
 // SEC-02: keep the newest SESSION_INDEX_MAX ids and revoke every session that falls out of the index,
 // so no live session is left that logout, reset or the session list can no longer see.
 async function trimSessionIndex(env, ix) {
-  if (ix.length <= SESSION_INDEX_MAX) return ix;
-  const evicted = ix.slice(0, ix.length - SESSION_INDEX_MAX);
+  const ids = uniqueSessionIds(ix);
+  if (ids.length <= SESSION_INDEX_MAX) return ids;
+  const evicted = ids.slice(0, ids.length - SESSION_INDEX_MAX);
   for (const old of evicted) {
     const rec = await env.PAYMENTS.get('sess:' + old, 'json');
-    if (rec && !rec.revoked) { rec.revoked = true; rec.revokedReason = 'evicted'; await env.PAYMENTS.put('sess:' + old, JSON.stringify(rec), { expirationTtl: 86400 }); }
+    await markSessionRevoked(env, old, rec, 'evicted');
   }
-  return ix.slice(-SESSION_INDEX_MAX);
+  return ids.slice(-SESSION_INDEX_MAX);
+}
+
+// SEC-25: revocation lives in a key that sliding renewal never writes, so a stale
+// read-modify-write of sess:<id> cannot clear revoked:true.
+const SESS_REV_TTL = Math.ceil(SESSION_MAX_AGE_MS / 1000);
+export async function markSessionRevoked(env, sessionId, rec, reason) {
+  if (!sessionId) return;
+  await env.PAYMENTS.put('sessrev:' + sessionId, '1', { expirationTtl: SESS_REV_TTL });
+  if (rec) {
+    rec.revoked = true;
+    if (reason) rec.revokedReason = reason;
+    await env.PAYMENTS.put('sess:' + sessionId, JSON.stringify(rec), { expirationTtl: 86400 });
+  }
+}
+async function sessionRevoked(env, sessionId, rec) {
+  if (rec && rec.revoked) return true;
+  return !!(await env.PAYMENTS.get('sessrev:' + sessionId));
+}
+
+// SEC-30: strip a password so an attacker-set credential cannot survive an OAuth auto-link.
+export function clearPasswordFields(acct) {
+  if (!acct) return;
+  delete acct.ph;
+  delete acct.salt;
+  delete acct.alg;
+  delete acct.iter;
 }
 function sessionTooOld(rec, now) {
   const born = Date.parse(rec.created || '');
@@ -169,24 +292,35 @@ function sessionTooOld(rec, now) {
 export async function readSession(env, req) {
   const m = /^Bearer v2s\.([\w-]{20,40})\.([\w-]{40,80})$/.exec(req.headers.get('Authorization') || '');
   if (!m) return null;
-  const rec = await env.PAYMENTS.get('sess:' + m[1], 'json');
-  if (!rec || rec.revoked || rec.exp <= Date.now() || sessionTooOld(rec, Date.now())) return null;
+  let rec = await env.PAYMENTS.get('sess:' + m[1], 'json');
+  if (!rec || await sessionRevoked(env, m[1], rec) || rec.exp <= Date.now() || sessionTooOld(rec, Date.now())) return null;
   const sh = await sha256hex('sess-v1:' + m[2]);
   if (sh.length !== rec.sh.length) return null;
   let r = 0;
   for (let i = 0; i < sh.length; i++) r |= sh.charCodeAt(i) ^ rec.sh.charCodeAt(i);
   if (r !== 0) return null;
   if (rec.exp - Date.now() < 7 * 86400 * 1000) {
-    rec.exp = Math.min(Date.now() + SESSION_MS, Date.parse(rec.created) + SESSION_MAX_AGE_MS);
-    await env.PAYMENTS.put('sess:' + m[1], JSON.stringify(rec), { expirationTtl: Math.ceil(SESSION_MS / 1000) });
+    // SEC-25: re-read and refuse to write if the session was revoked since the first read.
+    const fresh = await env.PAYMENTS.get('sess:' + m[1], 'json');
+    if (!fresh || await sessionRevoked(env, m[1], fresh) || fresh.exp <= Date.now() || sessionTooOld(fresh, Date.now())) return null;
+    const exp = Math.min(Date.now() + SESSION_MS, Date.parse(fresh.created) + SESSION_MAX_AGE_MS);
+    const next = { ...fresh, exp };
+    if (next.revoked) return null;
+    await env.PAYMENTS.put('sess:' + m[1], JSON.stringify(next), { expirationTtl: Math.ceil(SESSION_MS / 1000) });
+    rec = next;
   }
   const acct = await env.PAYMENTS.get('acct:' + rec.acct, 'json');
   if (!acct || acct.retiredInto) return null;
+  // SEC-26: sessions dropped from sessix still die after password reset / revokeAll.
+  const born = Date.parse(rec.created || '');
+  if (acct.sva && Number.isFinite(born) && born <= acct.sva) return null;
   return { id: rec.acct, created: acct.created, pro: acct.pro || null, session: m[1] };
 }
 
 export async function verify(req, env, h) {
-  let b; try { b = await req.json(); } catch { return json({ ok: false, error: 'That confirmation code was not accepted.' }, 400, h); }
+  const parsed = await readJsonBody(req);
+  if (!parsed.parsed || !isPlainObject(parsed.body)) return json({ ok: false, error: 'That confirmation code was not accepted.' }, 400, h);
+  const b = parsed.body;
   const hash = await sha256hex('ver:' + String(b.token || ''));
   const row = await env.PAYMENTS.get('ver:' + hash, 'json');
   if (!row || row.exp < Date.now()) return json({ ok: false, error: 'That confirmation code was not accepted.' }, 400, h);
@@ -200,12 +334,15 @@ export async function verify(req, env, h) {
 }
 
 export async function forgot(req, env, h) {
-  let b; try { b = await req.json(); } catch { return json(publicMail(mailMode(env, req), FORGOT, CHECK_MAIL), 200, h); }
+  const parsed = await readJsonBody(req);
+  if (!parsed.parsed) return json(publicMail(mailMode(env, req), FORGOT, CHECK_MAIL), 200, h);
+  if (!isPlainObject(parsed.body)) return json({ ok: false, error: 'Bad request.' }, 400, h);
+  const b = parsed.body;
   const email = normEmail(b.email);
   const id = emailOk(email) ? await env.PAYMENTS.get(await emailKey(email)) : null;
   const acct = id && await env.PAYMENTS.get('acct:' + id, 'json');
   const mode = mailMode(env, req);
-  if (acct && acct.ph) {
+  if (acct && acct.ph && await takeMailSlot(env, email)) {
     const issued = await issueToken(env, 'rst:', id, RESET_MS);
     await deliver(env, req, { to: email, subject: 'Reset your SignedChange password', text: mailText(env, 'reset', issued.token), token: issued.token, kind: 'reset', acct: id, lang: b && b.lang });
     await audit(env, id, 'forgot');
@@ -214,16 +351,16 @@ export async function forgot(req, env, h) {
 }
 
 export async function reset(req, env, h) {
-  let b; try { b = await req.json(); } catch { return json({ ok: false, error: 'That reset code was not accepted.' }, 400, h); }
+  const parsed = await readJsonBody(req);
+  if (!parsed.parsed || !isPlainObject(parsed.body)) return json({ ok: false, error: 'That reset code was not accepted.' }, 400, h);
+  const b = parsed.body;
   if (!passwordShape(b.password)) return json({ ok: false, error: 'Use a password of at least 10 characters.' }, 400, h);
   const hash = await sha256hex('rst:' + String(b.token || ''));
   const row = await env.PAYMENTS.get('rst:' + hash, 'json');
   if (!row || row.exp < Date.now()) return json({ ok: false, error: 'That reset code was not accepted.' }, 400, h);
   const acct = await env.PAYMENTS.get('acct:' + row.acct, 'json');
   if (!acct) return json({ ok: false, error: 'That reset code was not accepted.' }, 400, h);
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  acct.salt = b64(salt);
-  acct.ph = await hashPassword(b.password, salt);
+  await writePassword(acct, b.password);
   acct.emailVerified = true;
   await env.PAYMENTS.put('acct:' + row.acct, JSON.stringify(acct));
   await env.PAYMENTS.delete('rst:' + hash);
@@ -232,18 +369,24 @@ export async function reset(req, env, h) {
   return json({ ok: true }, 200, h);
 }
 
-async function revokeAll(env, acct) {
+export async function revokeAll(env, acct) {
+  const row = await env.PAYMENTS.get('acct:' + acct, 'json');
+  if (row) {
+    row.sva = Date.now();
+    await env.PAYMENTS.put('acct:' + acct, JSON.stringify(row));
+  }
   const ids = (await env.PAYMENTS.get('sessix:' + acct, 'json')) || [];
   for (const id of ids) {
     const rec = await env.PAYMENTS.get('sess:' + id, 'json');
-    if (rec) { rec.revoked = true; await env.PAYMENTS.put('sess:' + id, JSON.stringify(rec)); }
+    await markSessionRevoked(env, id, rec);
   }
 }
 
 export async function logout(req, env, h, sessionId) {
   if (sessionId) {
     const rec = await env.PAYMENTS.get('sess:' + sessionId, 'json');
-    if (rec) { rec.revoked = true; await env.PAYMENTS.put('sess:' + sessionId, JSON.stringify(rec)); await audit(env, rec.acct, 'logout'); }
+    await markSessionRevoked(env, sessionId, rec);
+    if (rec) await audit(env, rec.acct, 'logout');
   }
   return json({ ok: true }, 200, h);
 }
@@ -253,7 +396,7 @@ export async function sessions(env, h, acct) {
   const out = [];
   for (const id of ids) {
     const rec = await env.PAYMENTS.get('sess:' + id, 'json');
-    if (!rec || rec.revoked || rec.exp <= Date.now()) continue;
+    if (!rec || rec.revoked || rec.exp <= Date.now() || sessionTooOld(rec, Date.now())) continue;
     out.push({ id, created: rec.created, expires: new Date(rec.exp).toISOString(), ua: rec.ua || '', current: id === acct.session });
   }
   return json({ ok: true, sessions: out }, 200, h);
@@ -264,7 +407,7 @@ export async function revokeSession(req, env, h, acct) {
   const ids = (await env.PAYMENTS.get('sessix:' + acct.id, 'json')) || [];
   if (!ids.includes(b.id)) return json({ ok: false, error: 'Not found.' }, 404, h);
   const rec = await env.PAYMENTS.get('sess:' + b.id, 'json');
-  if (rec) { rec.revoked = true; await env.PAYMENTS.put('sess:' + b.id, JSON.stringify(rec)); }
+  await markSessionRevoked(env, b.id, rec);
   await audit(env, acct.id, 'revoke-session');
   return json({ ok: true }, 200, h);
 }
@@ -291,7 +434,9 @@ export async function claim(req, env, h, session) {
   if (!session || !session.session) return json({ ok: false, error: 'Log in with a verified email before claiming a key.' }, 401, h);
   const current = await env.PAYMENTS.get('acct:' + session.id, 'json');
   if (!current || !current.emailVerified || !current.email) return json({ ok: false, error: 'Confirm your email before claiming a key.' }, 403, h);
-  let b; try { b = await req.json(); } catch { return json({ ok: false, error: 'That key was not accepted.' }, 400, h); }
+  const parsed = await readJsonBody(req);
+  if (!parsed.parsed || !isPlainObject(parsed.body)) return json({ ok: false, error: 'That key was not accepted.' }, 400, h);
+  const b = parsed.body;
   const legacy = await legacyOk(env, b.legacy);
   if (!legacy || !legacy.match) return json({ ok: false, error: 'That key was not accepted.' }, 401, h);
   const old = legacy.acct;
@@ -301,10 +446,17 @@ export async function claim(req, env, h, session) {
   // Phase 1 (SEC-06): claiming retires the signed-in account into the legacy one. If the signed-in account
   // already owns documents or a Pro entitlement, retiring it would strand them, so refuse and change nothing.
   if (legacy.id !== session.id && await ownsData(env, session.id, current)) return json({ ok: false, error: 'claim-would-strand', message: 'This signed-in account already has its own documents or Pro access, so the key was not merged. Nothing was moved.' }, 409, h);
+  // MIG-01 interim: a provider-only account (no password hash) cannot claim a key.
+  // Claim copies only email/password fields and deletes kh, leaving the provider mapping
+  // on the retired account, so the owner would have no remaining login. Copying the
+  // provider link is owner decision D1 and is not done here. Nothing is moved; kh stays.
+  if (legacy.id !== session.id && !current.ph) return json({ ok: false, error: 'claim-oauth-only', message: 'A sign-in-only account cannot claim an existing key yet. Nothing was moved. The key still works.' }, 409, h);
   old.email = current.email;
   old.emailVerified = true;
   old.ph = current.ph;
   old.salt = current.salt;
+  if (current.alg) old.alg = current.alg;
+  if (current.iter) old.iter = current.iter;
   old.migratedAt = new Date().toISOString();
   delete old.kh;
   await env.PAYMENTS.put('acct:' + legacy.id, JSON.stringify(old));
@@ -312,6 +464,7 @@ export async function claim(req, env, h, session) {
   if (legacy.id !== session.id) {
     current.retiredInto = legacy.id;
     delete current.email;
+    delete current.kh;
     await env.PAYMENTS.put('acct:' + session.id, JSON.stringify(current));
     const rec = await env.PAYMENTS.get('sess:' + session.session, 'json');
     if (rec) {
@@ -319,9 +472,7 @@ export async function claim(req, env, h, session) {
       await env.PAYMENTS.put('sess:' + session.session, JSON.stringify(rec));
       const from = ((await env.PAYMENTS.get('sessix:' + session.id, 'json')) || []).filter(id => id !== session.session);
       await env.PAYMENTS.put('sessix:' + session.id, JSON.stringify(from));
-      const to = (await env.PAYMENTS.get('sessix:' + legacy.id, 'json')) || [];
-      to.push(session.session);
-      await env.PAYMENTS.put('sessix:' + legacy.id, JSON.stringify(await trimSessionIndex(env, to)));
+      await addToSessionIndex(env, legacy.id, session.session);
     }
   }
   await audit(env, legacy.id, 'claim');

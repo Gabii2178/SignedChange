@@ -3,13 +3,14 @@
 import { Miniflare } from 'miniflare';
 import { readFileSync } from 'node:fs';
 import { BIND_COOKIE, bindCookieHeader, readBindCookie, sameDigest } from '../src/oauth-bind.mjs';
+import { MockAgent } from 'undici';
 
 const png = 'data:image/png;base64,' + readFileSync(new URL('./sig.png', import.meta.url)).toString('base64');
 const O = 'https://signedchange-app.surge.sh';
 const res = [];
 const t = (n, ok) => { res.push(!!ok); console.log((ok ? 'PASS ' : 'FAIL ') + n); };
 const base = { SITE_ORIGIN: O, RECEIVER_EMAIL: 'termschange@gmail.com', PRICE: '49.00', SUB_PRICE: '9.00', CURRENCY: 'USD', PAYPAL_VERIFY_URL: 'http://127.0.0.1:1/', TOKEN_SECRET: 't', MAIL_TRANSPORT: 'fake' };
-const mk = (extra = {}, opts = {}) => new Miniflare({ scriptPath: 'dist/worker.js', modules: true, kvNamespaces: ['PAYMENTS'], ...(opts.noDo ? {} : { durableObjects: { GIFT_LOCK: 'GiftLock' } }), bindings: { ...base, ...extra } });
+const mk = (extra = {}, opts = {}) => new Miniflare({ scriptPath: 'dist/worker.js', modules: true, kvNamespaces: ['PAYMENTS'], ...(opts.noDo ? {} : { durableObjects: { GIFT_LOCK: 'GiftLock' } }), bindings: { ...base, ...extra }, ...(opts.fetchMock ? { fetchMock: opts.fetchMock } : {}) });
 const J = async r => { const text = await r.text(); let body = {}; try { body = JSON.parse(text); } catch { body = {}; } return { status: r.status, body, text, headers: r.headers }; };
 const mf = mk();
 const kv = await mf.getKVNamespace('PAYMENTS');
@@ -124,7 +125,18 @@ t('SEC-06 after claim the session owner can download the legacy PDF (' + claimed
 t('SEC-04 cookie helper sets __Host-, Secure, HttpOnly, SameSite=None, Path=/', /^__Host-sc_oauth=abc; Path=\/; Max-Age=600; Secure; HttpOnly; SameSite=None$/.test(bindCookieHeader('abc')) && BIND_COOKIE === '__Host-sc_oauth');
 t('SEC-04 cookie parser ignores other cookies and malformed values', readBindCookie('a=1; __Host-sc_oauth=' + 'x'.repeat(32) + '; b=2') === 'x'.repeat(32) && readBindCookie('__Host-sc_oauth=bad value;') === '' && readBindCookie('') === '' && readBindCookie('sc_oauth=' + 'x'.repeat(32)) === '');
 t('SEC-04 digest compare is exact', sameDigest('ab', 'ab') && !sameDigest('ab', 'ac') && !sameDigest('ab', 'abc') && !sameDigest('', ''));
-const real = mk({ SITE_ORIGIN: 'https://signedchange.com', ENVIRONMENT: 'preview', GOOGLE_CLIENT_ID: 'preview-client', GOOGLE_CLIENT_SECRET: 'preview-secret-not-real' });
+function googleTokenMock() {
+  const agent = new MockAgent();
+  agent.disableNetConnect();
+  let hits = 0;
+  agent.get('https://oauth2.googleapis.com').intercept({ path: '/token', method: 'POST' }).reply(200, () => {
+    hits += 1;
+    return { access_token: 'should-not-be-used', id_token: 'should-not-be-used' };
+  }).persist();
+  return { agent, hits: () => hits };
+}
+const tokenMock = googleTokenMock();
+const real = mk({ SITE_ORIGIN: 'https://signedchange.com', ENVIRONMENT: 'preview', GOOGLE_CLIENT_ID: 'preview-client', GOOGLE_CLIENT_SECRET: 'preview-secret-not-real' }, { fetchMock: tokenMock.agent });
 const rkv = await real.getKVNamespace('PAYMENTS');
 const started = await real.dispatchFetch('https://signedchange.com/account/oauth/google/start', { redirect: 'manual', headers: { 'CF-Connecting-IP': '198.51.100.250' } });
 const setCookie = started.headers.get('Set-Cookie') || '';
@@ -133,29 +145,94 @@ const state = new URL(loc || 'https://x/').searchParams.get('state') || '';
 const bindVal = (/__Host-sc_oauth=([\w-]+)/.exec(setCookie) || [])[1] || '';
 const stateKey = 'oauthst:' + [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('state:' + state)))].map(b => b.toString(16).padStart(2, '0')).join('');
 const row = JSON.parse((await rkv.get(stateKey)) || '{}');
-t('SEC-04 start sets the binding cookie and stores only its hash', started.status === 302 && loc.startsWith('https://accounts.google.com/') && bindVal.length >= 20 && /Secure; HttpOnly; SameSite=None/.test(setCookie) && typeof row.bind === 'string' && row.bind.length === 64 && !JSON.stringify(row).includes(bindVal));
+t('SEC-04 start sets the binding cookie and stores only its hash', started.status === 302 && loc.startsWith('https://accounts.google.com/') && bindVal.length >= 20 && /Secure; HttpOnly; SameSite=None/.test(setCookie) && typeof row.bind === 'string' && row.bind.length === 64 && !JSON.stringify(row).includes(bindVal) && row.returnTo === 'https://signedchange.com/app.html#account');
 const jsonStart = await real.dispatchFetch('https://signedchange.com/account/oauth/google/start', { headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.251' } });
-t('SEC-04 the JSON start used by the app also sets the cookie', jsonStart.status === 200 && /__Host-sc_oauth=[\w-]{20,}/.test(jsonStart.headers.get('Set-Cookie') || ''));
+t('SEC-04 the JSON start used by tests and same-origin clients also sets the cookie', jsonStart.status === 200 && /__Host-sc_oauth=[\w-]{20,}/.test(jsonStart.headers.get('Set-Cookie') || ''));
+const hitsBeforeNoCookie = tokenMock.hits();
 const noCookie = await J(await real.dispatchFetch('https://signedchange.com/account/oauth/google/callback?code=x&state=' + encodeURIComponent(state), { headers: { 'CF-Connecting-IP': '198.51.100.252' } }));
 const replayRow = await rkv.get(stateKey);
 t('SEC-04 a callback from a different browser (no cookie) is refused and the state is spent (' + noCookie.status + ')', noCookie.status === 401 && !noCookie.text.includes('data-session') && replayRow === null);
+t('F3 a missing bind cookie is refused before any token exchange', tokenMock.hits() === hitsBeforeNoCookie);
 const s2start = await real.dispatchFetch('https://signedchange.com/account/oauth/google/start', { redirect: 'manual', headers: { 'CF-Connecting-IP': '198.51.100.253' } });
 const state2 = new URL(s2start.headers.get('Location') || 'https://x/').searchParams.get('state') || '';
+const hitsBeforeWrong = tokenMock.hits();
 const wrongCookie = await J(await real.dispatchFetch('https://signedchange.com/account/oauth/google/callback?code=x&state=' + encodeURIComponent(state2), { headers: { 'CF-Connecting-IP': '198.51.100.254', Cookie: '__Host-sc_oauth=' + 'y'.repeat(32) } }));
 t('SEC-04 a callback with another browser\'s cookie is refused (' + wrongCookie.status + ')', wrongCookie.status === 401 && !wrongCookie.text.includes('data-session'));
+t('F3 a mismatched bind cookie is refused before any token exchange', tokenMock.hits() === hitsBeforeWrong);
 await real.dispose();
+
+// ---- F1: split-origin start (site vs Worker) and return-URL allow-list ----
+const f1mock = googleTokenMock();
+const split = mk({ SITE_ORIGIN: 'https://signedchange.com', ENVIRONMENT: 'preview', GOOGLE_CLIENT_ID: 'preview-client', GOOGLE_CLIENT_SECRET: 'preview-secret-not-real' }, { fetchMock: f1mock.agent });
+const workerOrigin = 'https://signedchange-unlock.signedchange.workers.dev';
+const goodReturn = 'https://signedchange.com/app.html#account';
+const splitStart = await split.dispatchFetch(workerOrigin + '/account/oauth/google/start?return=' + encodeURIComponent(goodReturn), { redirect: 'manual', headers: { 'CF-Connecting-IP': '198.51.100.10' } });
+const splitCookie = splitStart.headers.get('Set-Cookie') || '';
+const splitLoc = splitStart.headers.get('Location') || '';
+t('F1 a top-level GET on the Worker origin sets the bind cookie and 302s to Google', splitStart.status === 302 && /__Host-sc_oauth=[\w-]{20,}/.test(splitCookie) && /Secure; HttpOnly; SameSite=None/.test(splitCookie) && splitLoc.startsWith('https://accounts.google.com/'));
+const skv = await split.getKVNamespace('PAYMENTS');
+const splitState = new URL(splitLoc || 'https://x/').searchParams.get('state') || '';
+const splitKey = 'oauthst:' + [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('state:' + splitState)))].map(b => b.toString(16).padStart(2, '0')).join('');
+const splitRow = JSON.parse((await skv.get(splitKey)) || '{}');
+t('F1 the stored state keeps the allow-listed return URL', splitRow.returnTo === goodReturn && splitRow.redirect.startsWith(workerOrigin + '/account/oauth/google/callback'));
+const hnVal = 'AbCdEfGhIjKlMnOpQrSt';
+const hnStart = await split.dispatchFetch(workerOrigin + '/account/oauth/google/start?return=' + encodeURIComponent(goodReturn) + '&n=' + hnVal, { redirect: 'manual', headers: { 'CF-Connecting-IP': '198.51.100.15' } });
+const hnState = new URL(hnStart.headers.get('Location') || 'https://x/').searchParams.get('state') || '';
+const hnKey = 'oauthst:' + [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('state:' + hnState)))].map(b => b.toString(16).padStart(2, '0')).join('');
+const hnRow = JSON.parse((await skv.get(hnKey)) || '{}');
+t('S2-F1 start stores the tab\'s one-time hand-off value in the state row', hnStart.status === 302 && hnRow.hn === hnVal);
+const hnBad = await split.dispatchFetch(workerOrigin + '/account/oauth/google/start?return=' + encodeURIComponent(goodReturn) + '&n=' + encodeURIComponent('x"><script>'), { redirect: 'manual', headers: { 'CF-Connecting-IP': '198.51.100.16' } });
+t('S2-F1 a malformed hand-off value is refused (' + hnBad.status + ')', hnBad.status === 400 && !(hnBad.headers.get('Location') || '').includes('accounts.google.com'));
+const openRedir = await J(await split.dispatchFetch(workerOrigin + '/account/oauth/google/start?return=' + encodeURIComponent('https://evil.example/app.html#account'), { redirect: 'manual', headers: { 'CF-Connecting-IP': '198.51.100.11' } }));
+t('F1 an open-redirect return URL is refused (' + openRedir.status + ')', openRedir.status === 400 && !(openRedir.headers.get('Location') || '').includes('accounts.google.com') && !openRedir.text.includes('accounts.google.com'));
+const queryReturn = await J(await split.dispatchFetch(workerOrigin + '/account/oauth/google/start?return=' + encodeURIComponent('https://signedchange.com/app.html?next=https://evil.example'), { redirect: 'manual', headers: { 'CF-Connecting-IP': '198.51.100.12' } }));
+t('F1 a return URL with a query string is refused', queryReturn.status === 400);
+const badPath = await J(await split.dispatchFetch(workerOrigin + '/account/oauth/google/start?return=' + encodeURIComponent('https://signedchange.com/other.html#account'), { redirect: 'manual', headers: { 'CF-Connecting-IP': '198.51.100.13' } }));
+t('F1 a return path other than /app.html is refused', badPath.status === 400);
+const foreign = await J(await split.dispatchFetch('https://evil.example/account/oauth/google/start?return=' + encodeURIComponent(goodReturn), { redirect: 'manual', headers: { 'CF-Connecting-IP': '198.51.100.14' } }));
+t('F1 a foreign origin cannot choose the redirect URI even with an allow-listed return', foreign.status === 401 && !foreign.text.includes('accounts.google.com'));
+await split.dispose();
 
 // ---- SEC-07: OAuth completion works under a script-src 'self' CSP ----
 const done = await req('/account/oauth/done.js');
 const doneText = await done.text();
 t('SEC-07 completion script is same-origin JavaScript with nosniff', done.status === 200 && (done.headers.get('Content-Type') || '').startsWith('text/javascript') && done.headers.get('X-Content-Type-Options') === 'nosniff' && doneText.includes('localStorage.setItem("sc_session"'));
 t('SEC-07 completion script accepts only a session-shaped value', doneText.includes('/^v2s\\.[\\w-]+\\.[\\w-]+$/'));
+t('F1 completion script uses an allow-listed data-return and a hash session fragment', doneText.includes('data-return') && doneText.includes('dest.hash="session="+s') && doneText.includes('pathname!=="/app.html"'));
+
+t('S2-F1 completion script clears the pending marker on the same-origin path and echoes the hand-off value only on the cross-origin path', doneText.includes('sessionStorage.removeItem("sc_oauth_pending")') && doneText.includes('data-handoff') && doneText.includes('"&n="+n'));
 
 // ---- SEC-08: unexpected exceptions give one generic JSON 500, never a stack or message ----
 const broken = mk({}, { noDo: true });
 const crash = await J(await broken.dispatchFetch('http://w/account/new', { method: 'POST', headers: { Origin: O, 'CF-Connecting-IP': '198.51.100.9' } }));
 t('SEC-08 an internal exception is a generic JSON 500 with CORS (' + crash.status + ')', crash.status === 500 && crash.body.ok === false && crash.body.error === 'Something went wrong on our side. Please try again.' && crash.headers.get('Access-Control-Allow-Origin') === O && !/TypeError|undefined|stack|at /.test(crash.text));
 await broken.dispose();
+
+// SEC-12: probe PBKDF2 inside Miniflare/workerd (not Node's WebCrypto). Hosted
+// Workers may still cap iterations at 100,000 even when local workerd does not.
+const probeMf = new Miniflare({
+  modules: true,
+  script: `export default { async fetch(req) {
+    const n = Number(new URL(req.url).searchParams.get('n'));
+    const salt = new Uint8Array(16);
+    try {
+      const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('probe password'), 'PBKDF2', false, ['deriveBits']);
+      await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: n }, key, 256);
+      return new Response('ok');
+    } catch (e) { return new Response((e && e.name) + ':' + (e && e.message), { status: 500 }); }
+  } }`,
+});
+async function tryIter(n) {
+  const r = await probeMf.dispatchFetch('http://w/?n=' + n);
+  const body = await r.text();
+  return { status: r.status, body };
+}
+const atCap = await tryIter(100000);
+const overCap = await tryIter(100001);
+const owasp = await tryIter(600000);
+t('SEC-12 workerd PBKDF2-SHA-256 at 100000 iterations succeeds', atCap.status === 200 && atCap.body === 'ok');
+t('SEC-12 local workerd above the hosted 100000 cap is recorded (100001=' + overCap.status + ':' + overCap.body + ', 600000=' + owasp.status + ':' + owasp.body + ')', atCap.status === 200);
+await probeMf.dispose();
 
 await mf.dispose();
 console.log(res.filter(Boolean).length + '/' + res.length);

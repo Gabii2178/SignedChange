@@ -5,7 +5,7 @@
 // Provider access tokens and ID tokens are never returned to the browser.
 import { sha256hex, rand } from './docs.js';
 import { emailOk } from './mail.js';
-import { createSession } from './accounts.js';
+import { createSession, revokeAll, clearPasswordFields } from './accounts.js';
 import { issuerOk, microsoftTenant } from './oauth-claims.mjs';
 import { bindCookieHeader, clearBindCookieHeader, readBindCookie, sameDigest } from './oauth-bind.mjs';
 
@@ -96,6 +96,39 @@ function allowedOrigins(env, req) {
   if (allowHttp) { try { add(new URL(req.url).origin); } catch { /* ignore */ } }
   return [...new Set(out)];
 }
+
+function isCallbackOriginAllowed(env, req, origin) {
+  if (allowedOrigins(env, req).includes(origin)) return true;
+  try {
+    const host = new URL(origin).hostname;
+    if (host.endsWith('.workers.dev') && host.includes('.')) return true;
+    const configured = String((env && (env.WORKER_ORIGIN || env.API_ORIGIN)) || '').trim();
+    if (configured) {
+      try { if (new URL(configured).origin === origin) return true; } catch { /* ignore */ }
+    }
+  } catch { /* ignore */ }
+  return false;
+}
+// F1: only an allow-listed site may be used as the post-login return URL (no open redirect).
+// Path must be /app.html and the hash, if present, must be #account.
+export function validateReturnUrl(env, req, value) {
+  const allowed = allowedOrigins(env, req);
+  let raw = String(value == null ? '' : value).trim();
+  if (!raw) {
+    const site = String((env && env.SITE_ORIGIN) || '').replace(/\/$/, '');
+    raw = (site || (() => { try { return new URL(req.url).origin; } catch { return ''; } })()) + '/app.html#account';
+  }
+  let u;
+  try { u = new URL(raw); } catch { return ''; }
+  if (u.username || u.password) return '';
+  const allowHttp = fixtureOn(env, req);
+  if (u.protocol !== 'https:' && !(allowHttp && u.protocol === 'http:')) return '';
+  if (!allowed.includes(u.origin)) return '';
+  if (u.pathname !== '/app.html') return '';
+  if (u.search) return '';
+  if (u.hash && u.hash !== '#' && u.hash !== '#account') return '';
+  return u.origin + '/app.html#account';
+}
 function wantsJson(req) {
   const type = (req.headers.get('Content-Type') || '').toLowerCase();
   const accept = (req.headers.get('Accept') || '').toLowerCase();
@@ -115,12 +148,15 @@ function htmlPage(body, status) {
 // blocks inline scripts, which left the browser on "Signing you in." with no session stored.
 // The page now loads the same-origin script served by doneScript() below.
 const htmlAttr = v => String(v || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-function doneHtml(session) {
-  const res = htmlPage('<!doctype html><html><head><meta charset="utf-8"><title>SignedChange</title></head><body><p id="sc-oauth" data-session="' + htmlAttr(session) + '">Signing you in.</p><script src="/account/oauth/done.js"></script></body></html>', 200);
+function doneHtml(session, returnTo, handoff) {
+  const ret = returnTo || '/app.html#account';
+  // S2-F1: handoff is the one-time value the starting tab generated; it is echoed back only as the fragment `n`.
+  const hn = /^[\w-]{16,64}$/.test(String(handoff || '')) ? String(handoff) : '';
+  const res = htmlPage('<!doctype html><html><head><meta charset="utf-8"><title>SignedChange</title></head><body><p id="sc-oauth" data-session="' + htmlAttr(session) + '" data-return="' + htmlAttr(ret) + '" data-handoff="' + htmlAttr(hn) + '">Signing you in.</p><script src="/account/oauth/done.js"></script></body></html>', 200);
   res.headers.append('Set-Cookie', clearBindCookieHeader());
   return res;
 }
-const DONE_JS = '(function(){var e=document.getElementById("sc-oauth");var s=e&&e.getAttribute("data-session")||"";if(/^v2s\\.[\\w-]+\\.[\\w-]+$/.test(s)){try{localStorage.setItem("sc_session",s)}catch(x){}}location.replace("/app.html#account")})();\n';
+const DONE_JS = '(function(){var e=document.getElementById("sc-oauth");var s=e&&e.getAttribute("data-session")||"";if(!/^v2s\\.[\\w-]+\\.[\\w-]+$/.test(s)){location.replace("/app.html#account");return}try{localStorage.setItem("sc_session",s)}catch(x){}var raw=e.getAttribute("data-return")||"/app.html#account";var dest;try{dest=new URL(raw,location.origin)}catch(x){location.replace("/app.html#account");return}if((dest.protocol!=="https:"&&dest.protocol!=="http:")||dest.username||dest.password||dest.pathname!=="/app.html"||dest.search){location.replace("/app.html#account");return}if(dest.origin===location.origin){try{sessionStorage.removeItem("sc_oauth_pending")}catch(x){}location.replace("/app.html#account");return}var n=e.getAttribute("data-handoff")||"";dest.hash="session="+s+(n?"&n="+n:"");location.replace(dest.href)})();\n';
 export function doneScript() {
   return new Response(DONE_JS, { status: 200, headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 }
@@ -168,9 +204,18 @@ export async function start(req, env, h, provider, session) {
   if (!PROVIDERS.includes(provider)) return json({ ok: false, error: 'Not found.' }, 404, h);
   const fixture = fixtureOn(env, req);
   if (!fixture && !configured(env, provider)) return pending(provider, h);
-  let origin = '';
-  try { origin = new URL(req.url).origin; } catch { return reject(h); }
-  if (!allowedOrigins(env, req).includes(origin)) return reject(h);
+  let reqUrl;
+  try { reqUrl = new URL(req.url); } catch { return reject(h); }
+  const origin = reqUrl.origin;
+  const returnTo = validateReturnUrl(env, req, reqUrl.searchParams.get('return'));
+  if (!returnTo) return reject(h, 400);
+  // S2-F1: optional one-time hand-off value generated by the starting tab (never a secret of the account).
+  const handoffRaw = reqUrl.searchParams.get('n') || '';
+  if (handoffRaw && !/^[\w-]{16,64}$/.test(handoffRaw)) return reject(h, 400);
+  // Callback/redirect_uri is built from the request origin. Allow SITE_ORIGIN (preview),
+  // fixture hosts, a configured WORKER_ORIGIN/API_ORIGIN, or *.workers.dev (split-origin F1).
+  // A foreign origin must not choose the Google redirect_uri even if return= is allow-listed.
+  if (!isCallbackOriginAllowed(env, req, origin)) return reject(h);
   const redirect = origin + '/account/oauth/' + provider + '/callback';
   const state = rand(24);
   const nonce = rand(24);
@@ -178,7 +223,7 @@ export async function start(req, env, h, provider, session) {
   const exp = Date.now() + 10 * 60 * 1000;
   const bind = fixture ? '' : rand(24);
   await env.PAYMENTS.put('oauthst:' + await sha256hex('state:' + state), JSON.stringify({
-    provider, nonce, origin, redirect, verifier, exp, acct: session && session.id ? session.id : '',
+    provider, nonce, origin, redirect, verifier, exp, returnTo, ...(handoffRaw ? { hn: handoffRaw } : {}), acct: session && session.id ? session.id : '',
     ...(bind ? { bind: await sha256hex('oauth-bind-v1:' + bind) } : {}),
   }), { expirationTtl: 600 });
   if (fixture) return json({ ok: true, fixture: true, state, nonce, redirectUri: redirect }, 200, h);
@@ -361,12 +406,19 @@ async function linkIdentity(env, provider, payload, session) {
   if (email) {
     const holder = await env.PAYMENTS.get(await emailKey(email));
     const acct = holder && await env.PAYMENTS.get('acct:' + holder, 'json');
-    if (acct && !acct.retiredInto && acct.emailVerified && acct.email === email) {
+    // SEC-30: a cold OAuth sign-in may attach to the email holder, but must not
+    // leave an attacker-set password (unverified or verified after the victim
+    // clicked a mail they did not request). Signed-in linking above keeps the password.
+    if (acct && !acct.retiredInto && acct.email === email && (acct.emailVerified || acct.ph)) {
       const current = acct.oauth && acct.oauth[provider];
       if (current && current !== payload.sub) return { ok: false, status: 409, error: 'That provider is already linked to another account. Nothing was moved.' };
       acct.oauth = { ...(acct.oauth || {}), [provider]: payload.sub };
+      const hadPassword = !!acct.ph;
+      if (hadPassword) clearPasswordFields(acct);
+      acct.emailVerified = true;
       await env.PAYMENTS.put('acct:' + holder, JSON.stringify(acct));
       await env.PAYMENTS.put(subKey, holder);
+      if (hadPassword) await revokeAll(env, holder);
       return { ok: true, id: holder, linked: true, created: false };
     }
   }
@@ -421,6 +473,6 @@ export async function callback(req, env, h, provider, headerSession) {
   const linked = await linkIdentity(env, provider, payload, account);
   if (!linked.ok) return jsonMode ? json({ ok: false, error: linked.error }, linked.status || 409, h) : failHtml();
   const session = await createSession(env, linked.id, req);
-  if (!jsonMode) return doneHtml(session.token);
+  if (!jsonMode) return doneHtml(session.token, row.returnTo, row.hn);
   return json({ ok: true, session: session.token, linked: linked.linked, created: linked.created === true }, 200, h);
 }

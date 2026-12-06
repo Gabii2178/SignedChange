@@ -268,3 +268,25 @@ Baseline `9a8088f` (origin HEAD confirmed, clean tree). Working tree only: not c
 | B5 boundary and Phase 2/4 contract (brief 2E) | IMPLEMENTED (design only); enforcement NOT STARTED | design §6 | Phase 2 + 4 |
 | API/security contract | IMPLEMENTED (document) | `docs/V2_API_SECURITY_CONTRACT.md` | Keep current |
 | Destructive migration / account-journey change | NOT STARTED (by instruction) | — | — |
+
+## 10. Phase 1 multi-agent integration (owner brief t339u, 6 Dec 2026, WAT)
+
+Base `f4f1231a2a7de947cabd158c2993507e8b65ed32` (confirmed with `git ls-remote`). Integration candidate in `/workspace/p1-integration`: **staged, uncommitted, not pushed, not deployed**. Evidence labels per t339u §7; nothing here is tested in CI, deployed, verified on the live preview or accepted. **SC Inspector stage 2: Independently reviewed (PASS WITH CONDITIONS)**, before the step-6 fixes; the step-6 fixes are not re-reviewed.
+
+| Item | Bot | Status (evidence label) | Evidence | Next |
+|---|---|---|---|---|
+| Revised security review (34 findings: High 3, Medium 9, Low 13, Info 9), annotated with final status | SC Scout + integrator | Inspected; integrated (document) | `docs/V2_PHASE1_SECURITY_REVIEW.md` | Inspector stage 2 |
+| Auth/session hardening: MIG-01 interim 409, SEC-25, SEC-26, SEC-27, SEC-30, SEC-12, F1 split-origin OAuth, F3 tests, DEF-1, mail cap, enumeration | SC Gatekeeper | Implemented, Tested locally | accounts.mjs 42, oauth.mjs 50, phase1-security 38 | Owner decisions D1, B1 (SEC-30) |
+| Rate limiting and API security: per-email login/forgot limits on the existing DO, IPv6 /64, eviction, SEC-28, DEF-2, Retry-After, Ops certs backoff | SC Admin | Implemented, Tested locally | ratelimit-shared 85 | Owner decision L1 (lockout) |
+| Migration, recovery and B5 design revision 2 (MIG-01..06, D1-D9) | SC Agreements | Inspected (design only); integrated (document) | `docs/V2_PHASE1_MIGRATION_AND_RECOVERY_DESIGN.md` | D1-D9 |
+| Independent tests: gap suite, claim/OAuth and session-race regressions, defect reproductions | SC Messenger | Tested locally; registered in test-all | phase1-testing-gaps 60, phase1-claim-oauth-regressions 10, phase1-session-race-regressions 7, phase1-testing-defects 7 | — |
+| Inspector stage 1 (f4f1231) | SC Inspector | Independently reviewed (f4f1231 only): PASS WITH CONDITIONS | `docs/V2_PHASE1_INSPECTOR_REPORT.md` | — |
+| Inspector stage 2 (integrated candidate, before step 6) | SC Inspector | **Independently reviewed (PASS WITH CONDITIONS)**, all Low: S2-F1..S2-F4 | `docs/V2_PHASE1_INSPECTOR_REPORT.md` Stage 2 | Re-review of the S2-F1 change (optional) |
+| Fast groups, candidate (round 1, before step 6) | integrator | Tested locally | Node 24.22.1: 44/44 suites, 1197 checks pass, 0 fail. Node 22.23.5: 44/44 suites, 1197 checks pass, 0 fail (second full run; the first full run was 43/44, 1149 pass: `trust` exited 1 on a local loopback socket error after 107 s, in the same run where `confirming` took 225 s instead of ~2 s; `trust` + `confirming` alone then passed 55 + 6, and the full rerun passed. Both logs kept) | CI after push |
+| Browser group, candidate (round 1, before step 6) | integrator | Tested locally | Node 24.22.1: 8/8 suites, 429 checks pass, 0 fail. Node 22.23.5: 8/8 suites, 429 checks pass, 0 fail | — |
+| Consolidated report, API/security contract, gap register §8 | integrator | Integrated (documents) | `docs/V2_PHASE1_IMPLEMENTATION_REPORT.md`, `docs/V2_API_SECURITY_CONTRACT.md`, `docs/V2_GAP_REGISTER.md` | Owner review |
+| Step 6: S2-F1 fix (marker cleared on every load and on the same-origin path, one-time value `n`, new browser test) | integrator | **Implemented / Tested locally, not re-reviewed** | `site/test/oauth-handoff-browser.mjs` 8/8; phase1-security 41; oauth 51 | Inspector re-review (optional) |
+| Step 6: S2-F2 Google-only recovery after SEC-30 | integrator | Deferred to the owner (report §17 O1; gap GAP-REC-OAUTH-1); recovery policy unchanged | — | Owner decision |
+| Step 6: Inspector F2 (SEC-07 browser check) and F4 (`ownsData`) | integrator | Kept open, owners and next phase in gap register §8.1 | — | Preview verification gate; Phase 2 (D7) |
+| Step 6 test rerun, both Nodes | integrator | Tested locally | Fast Node 24.22.1: 44/44 suites, 1201 checks pass, 0 fail. Node 22.23.5: 44/44 suites, 1201 checks pass, 0 fail. Browser Node 24.22.1: 9/9 suites, 437 checks pass, 0 fail. Node 22.23.5: 9/9 suites, 437 checks pass, 0 fail | CI after push |
+| Push / deploy / Phase 2 | — | NOT STARTED (by instruction) | — | Separate owner approval |

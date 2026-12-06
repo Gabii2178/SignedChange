@@ -397,7 +397,11 @@ async function loadOauth(){if(!$('oauthGoogle'))return;let j={};try{j=await api(
  const googleState=j.providers&&j.providers.google||'configuration-pending';
  if($('oauthMsg'))$('oauthMsg').textContent=googleState==='ready'?'':(window.scT?scT('auth.pendingHelp'):'Provider configuration is pending. These buttons do not sign you in.')}
 document.addEventListener('click',async e=>{const el=e.target.closest&&e.target.closest('[data-provider]');if(!el)return;e.preventDefault();if(el.dataset.state!=='ready'){if($('oauthMsg'))$('oauthMsg').textContent=window.scT?scT('auth.pendingHelp'):'Provider configuration is pending. These buttons do not sign you in.';return}
- try{const j=await api('/account/oauth/'+el.dataset.provider+'/start');const url=j&&j.url||'';if(el.dataset.provider==='google'&&/^https:\/\/accounts\.google\.com\//.test(url)){location.href=url;return}if($('oauthMsg'))$('oauthMsg').textContent=j.message||j.error||(window.scT?scT('auth.pendingHelp'):'Sign-in did not start.')}catch(err){if($('oauthMsg'))$('oauthMsg').textContent=window.scT?scT('auth.pendingHelp'):'Sign-in did not start.'}});
+ // F1 / SEC-04: top-level GET to the Worker so it can Set-Cookie __Host-sc_oauth on a first-party navigation.
+ // A credential-less cross-origin fetch() (site -> signedchange-unlock) would drop the cookie and Google login would 401.
+ if(el.dataset.provider!=='google'){if($('oauthMsg'))$('oauthMsg').textContent=window.scT?scT('auth.pendingHelp'):'Provider configuration is pending. These buttons do not sign you in.';return}
+ let hn='';try{const b=new Uint8Array(18);crypto.getRandomValues(b);hn=btoa(String.fromCharCode.apply(null,b)).replace(/\+/g,'-').replace(/\//g,'_');sessionStorage.setItem('sc_oauth_pending',JSON.stringify({t:Date.now(),n:hn}))}catch(x){hn=''}if(!hn){if($('oauthMsg'))$('oauthMsg').textContent=window.scT?scT('auth.pendingHelp'):'Sign-in did not start.';return}location.href=API+'/account/oauth/google/start?return='+encodeURIComponent(location.origin+'/app.html#account')+'&n='+encodeURIComponent(hn)});
+
 loadOauth();
 if($('authModeRegister'))$('authModeRegister').addEventListener('click',()=>{authMode='register';$('authSubmit').textContent=window.scT?scT('auth.register'):'Create account'});
 if($('authModeLogin'))$('authModeLogin').addEventListener('click',()=>{authMode='login';$('authSubmit').textContent=window.scT?scT('auth.login'):'Log in'});
@@ -405,6 +409,17 @@ if($('authModeForgot'))$('authModeForgot').addEventListener('click',()=>{authMod
 if($('authSubmit'))$('authSubmit').addEventListener('click',()=>{const email=$('authEmail').value,password=$('authPassword').value;const lang=document.documentElement.lang==='fr'?'fr':'en';if(authMode==='login')authSend('/account/login',{email,password,lang});else if(authMode==='forgot')authSend('/account/forgot',{email,lang});else authSend('/account/register',{email,password,lang})});
 if($('authVerify'))$('authVerify').addEventListener('click',()=>authSend('/account/verify',{token:$('authToken').value}));
 if($('authReset'))$('authReset').addEventListener('click',()=>authSend('/account/reset',{token:$('authToken').value,password:$('authPassword').value}));
+(function consumeOauthSession(){
+ // S2-F1: the pending marker is read and removed on EVERY page load, so it cannot outlive the load that follows the sign-in
+ // (same-origin success, abandoned or cancelled sign-in, back button). It is also cleared by done.js on the same-origin path.
+ let pend=null;try{pend=JSON.parse(sessionStorage.getItem('sc_oauth_pending')||'null');sessionStorage.removeItem('sc_oauth_pending')}catch(e){pend=null}
+ const m=/^#session=(v2s\.[\w-]+\.[\w-]+)&n=([\w-]{16,64})$/.exec(location.hash||'');if(!m)return;
+ // Login-CSRF guard (INT-1): accept a #session= hand-off only in the tab that started Google sign-in in the last 10 minutes
+ // AND only with the one-time value that tab generated, so a crafted link cannot sign this browser into someone else's account.
+ const ok=!!pend&&typeof pend.n==='string'&&pend.n===m[2]&&Number.isFinite(pend.t)&&Date.now()-pend.t<600000;
+ history.replaceState(null,'',location.pathname+location.search+'#account');
+ if(!ok)return;
+ try{localStorage.setItem('sc_session',m[1]);sessionToken=m[1]}catch(e){}try{refresh();loadSessions()}catch(e){}})();
 (function consumeMailLink(){const m=/^#(verify|reset)=([\w-]{20,100})/.exec(location.hash||'');if(!m||!$('authToken'))return;const token=m[2];$('authToken').value=token;history.replaceState(null,'',location.pathname+location.search+'#account');if(m[1]==='verify')authSend('/account/verify',{token}).then(j=>{if($('authMsg')&&!$('authMsg').textContent&&!(j&&j.ok))$('authMsg').textContent='The confirmation link is ready. Choose Confirm email.'}).catch(()=>{if($('authMsg')&&!$('authMsg').textContent)$('authMsg').textContent='The confirmation link is ready. Choose Confirm email.'});else if($('authMsg'))$('authMsg').textContent=window.scT?scT('auth.resetHint'):'Enter a new password, then set it. This link works once.'})();
 async function loadSessions(){if(!sessionToken||!$('authSessions'))return;const j=await api('/account/sessions');$('authSessions').textContent='';(j.sessions||[]).forEach(s=>{const li=document.createElement('li');li.textContent=(s.current?(window.scT?scT('auth.sessions'):'This device')+' · ':'')+(s.ua||s.created||'');const b=document.createElement('button');b.type='button';b.className='btn ghost';b.textContent=window.scT?scT('auth.revoke'):'Revoke';b.addEventListener('click',async()=>{await api('/account/session/revoke',{method:'POST',body:JSON.stringify({id:s.id})});if(s.current){localStorage.removeItem('sc_session');sessionToken='';location.reload()}else loadSessions()});li.appendChild(b);$('authSessions').appendChild(li)})}
 if($('authClaim'))$('authClaim').addEventListener('click',async()=>{const j=await api('/account/claim',{method:'POST',body:JSON.stringify({legacy:$('authLegacy').value.trim()})});if($('authClaimMsg'))$('authClaimMsg').textContent=j.error||(j.ok?(window.scT?scT('auth.claim'):'Claimed.'):'');if(j.ok)refresh()});

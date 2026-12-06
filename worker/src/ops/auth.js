@@ -45,18 +45,23 @@ export function opsGate(req, env) {
 const b64uBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
 const b64uJson = s => JSON.parse(new TextDecoder().decode(b64uBytes(s)));
 
-const certCache = { team: null, keys: null, at: 0 };
+const certCache = { team: null, keys: null, at: 0, failTeam: null, failAt: 0 };
+// Phase 1 (Minibot 3): a failed certs fetch is remembered for 30 s, so an outage of the Access
+// certs endpoint cannot turn every /ops request into another outbound fetch (amplification).
+const CERT_FAIL_BACKOFF_MS = 30000;
 
 async function accessKeys(team, fetcher, now) {
   if (certCache.team === team && certCache.keys && now - certCache.at < 300000) return certCache.keys;
-  const res = await fetcher(`https://${team}/cdn-cgi/access/certs`);
-  if (!res.ok) throw new Error('certs unavailable');
+  if (certCache.failTeam === team && now - certCache.failAt >= 0 && now - certCache.failAt < CERT_FAIL_BACKOFF_MS) throw new Error('certs unavailable (backoff)');
+  let res;
+  try { res = await fetcher(`https://${team}/cdn-cgi/access/certs`); } catch (e) { certCache.failTeam = team; certCache.failAt = now; throw e; }
+  if (!res.ok) { certCache.failTeam = team; certCache.failAt = now; throw new Error('certs unavailable'); }
   const body = await res.json();
   certCache.team = team; certCache.keys = Array.isArray(body.keys) ? body.keys : []; certCache.at = now;
   return certCache.keys;
 }
 
-export function clearAccessKeyCache() { certCache.team = null; certCache.keys = null; certCache.at = 0; }
+export function clearAccessKeyCache() { certCache.team = null; certCache.keys = null; certCache.at = 0; certCache.failTeam = null; certCache.failAt = 0; }
 
 export async function verifyAccessJwt(token, env, fetcher, now) {
   if (typeof token !== 'string' || token.length > 8192) return null;

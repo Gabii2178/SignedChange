@@ -6,27 +6,15 @@ import * as FX from './fx.js';
 import * as IDV from './identity.js';
 import * as PP from './paypal-rest.js';
 import { routeOps } from './ops/handler.js';
+import { createLimiter, guardLogin, guardForgot } from './ratelimit.js';
+import { guardUnauthPost, CSRF_GUARDED_ROUTES, guardNullBody, NULL_BODY_GUARDED_ROUTES } from './request-guard.js';
 const enc = new TextEncoder();
-const hits = new Map(); // per-isolate rate limiter: ip -> {n, t}
-
-function rateLimited(ip, limit = 20, windowMs = 60000) {
-  const now = Date.now();
-  const h = hits.get(ip);
-  if (!h || now - h.t > windowMs) { hits.set(ip, { n: 1, t: now }); return false; }
-  h.n++;
-  if (hits.size > 5000) hits.clear();
-  return h.n > limit;
-}
-// Peek at a bucket without counting this request (used before an auth lookup).
-function overLimit(key, limit, windowMs = 60000) {
-  const h = hits.get(key);
-  return !!h && Date.now() - h.t <= windowMs && h.n >= limit;
-}
-// Seconds until a bucket's window resets (for Retry-After). At least 1.
-function retryAfter(key, windowMs = 60000) {
-  const h = hits.get(key);
-  return Math.max(1, Math.ceil(((h ? h.t : Date.now()) + windowMs - Date.now()) / 1000));
-}
+// Phase 1 (Minibot 3): the per-isolate limiter now lives in ratelimit.js (IPv6 /64 bucketing,
+// expiry-first eviction instead of clearing every bucket on overflow). Same names, same limits.
+const limiter = createLimiter();
+const rateLimited = (key, limit = 20, windowMs = 60000) => limiter.hit(key, limit, windowMs);
+const overLimit = (key, limit, windowMs = 60000) => limiter.over(key, limit, windowMs);
+const retryAfter = (key, windowMs = 60000) => limiter.retryAfter(key, windowMs);
 // R9 hybrid rate limit for /doc/* and /account/* (GAP-A5-5 / D-6).
 //  - Every request counts toward a per-IP ceiling (DOC_LIMITS.ipCeiling) before any lookup.
 //  - Requests with no valid credential keep the original per-IP limit (60/min, bucket "d:").
@@ -36,9 +24,14 @@ function retryAfter(key, windowMs = 60000) {
 //    or several accounts behind one shared IP, no longer exhaust each other's document list.
 // Phase G: routes that render server-side (PDF) or walk version history get their OWN per-IP sub-limit that is counted
 // against the IP, never the account. Without it one IP could mint accounts (/account/new) and reach 300/min instead of 60/min.
-export const DOC_LIMITS = Object.freeze({ anonPerIp: 60, authPerAccount: 120, ipCeiling: 300, authFailPerIp: 8, pdfPerIp: 30, historyComparePerIp: 60 });
-function tooMany(h, key) {
-  return new Response(JSON.stringify({ ok: false, error: 'Too many requests, wait a minute.' }), { status: 429, headers: { ...h, 'Retry-After': String(retryAfter(key)) } });
+export const DOC_LIMITS = Object.freeze({ anonPerIp: 60, authPerAccount: 120, ipCeiling: 300, authFailPerIp: 8, authFailHardPerIp: 60, pdfPerIp: 30, historyComparePerIp: 60 });
+// Every 429 carries Retry-After (Phase 1: extended from the /doc paths to all account routes).
+function tooMany(h, key, error = 'Too many requests, wait a minute.') {
+  return new Response(JSON.stringify({ ok: false, error }), { status: 429, headers: { ...h, 'Retry-After': String(retryAfter(key)) } });
+}
+// 429 from docs.js noteAuthFailure (its own 60 s window): fixed Retry-After of the full window.
+function authFailLimited(h) {
+  return new Response(JSON.stringify({ ok: false, error: 'Too many attempts, wait a minute.' }), { status: 429, headers: { ...h, 'Retry-After': '60' } });
 }
 
 function cors(env, req) {
@@ -252,35 +245,46 @@ async function handle(req, env) {
       const hasBearer = (req.headers.get('Authorization') || '').startsWith('Bearer ');
       let principal = null;
       if (hasBearer) {
-        if (overLimit('af:' + ip, DOC_LIMITS.authFailPerIp)) return tooMany(h, 'af:' + ip);
+        // DEF-2: the caller is resolved BEFORE the failed-credential bucket is consulted, so bogus tokens
+        // from a shared IP (office/mobile NAT) no longer lock out a genuine signed-in user on it.
+        // A hard per-IP ceiling (authFailHardPerIp) still refuses before any KV lookup, bounding lookup cost.
+        if (overLimit('afh:' + ip, DOC_LIMITS.authFailHardPerIp)) return tooMany(h, 'afh:' + ip);
         principal = (await Accounts.readSession(env, req)) || await D.auth(req, env);
-        if (!principal) rateLimited('af:' + ip, DOC_LIMITS.authFailPerIp);
+        if (!principal) {
+          // A bad credential always counts, and is refused once over the soft limit (8/min), as before.
+          rateLimited('afh:' + ip, DOC_LIMITS.authFailHardPerIp);
+          if (rateLimited('af:' + ip, DOC_LIMITS.authFailPerIp)) return tooMany(h, 'af:' + ip);
+        }
       }
       if (principal && principal.id) { if (rateLimited('da:' + principal.id, DOC_LIMITS.authPerAccount)) return tooMany(h, 'da:' + principal.id); }
       else if (rateLimited('d:' + ip, DOC_LIMITS.anonPerIp)) return tooMany(h, 'd:' + ip);
+      // SEC-28: unauthenticated state-changing POSTs need an allowed Origin (or none) and a JSON body type.
+      if (req.method === 'POST' && CSRF_GUARDED_ROUTES.includes(P)) { const refused = guardUnauthPost(req, env, h); if (refused) return refused; }
+      // DEF-1: a JSON `null` body is a generic 400, not a handler TypeError -> 500.
+      if (req.method === 'POST' && NULL_BODY_GUARDED_ROUTES.includes(P)) { const refused = await guardNullBody(req, h); if (refused) return refused; }
       if (P === '/account/new' && req.method === 'POST') return D.newAccount(env, ipHash, h);
       if (P === '/account/identity/provider' && req.method === 'POST') return IDV.providerResult(req, env, h);
-      if (P === '/doc/get' && req.method === 'GET') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.getForSigning(url, env, h); }
-      if (P === '/doc/sign' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.signDoc(req, env, h, ip, ipHash); }
+      if (P === '/doc/get' && req.method === 'GET') { if (rateLimited('s:' + ip, 20)) return tooMany(h, 's:' + ip, 'Too many attempts, wait a minute.'); return D.getForSigning(url, env, h); }
+      if (P === '/doc/sign' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return tooMany(h, 's:' + ip, 'Too many attempts, wait a minute.'); return D.signDoc(req, env, h, ip, ipHash); }
       if (P === '/doc/pdf' && req.method === 'GET') { if (rateLimited('pdf:' + ip, DOC_LIMITS.pdfPerIp)) return tooMany(h, 'pdf:' + ip); return D.pdfResponse(req, url, env, h, ip, principal); }
       if (P === '/doc/status' && req.method === 'GET') return D.docStatus(req, url, env, h, ip, principal);
-      if (P === '/doc/decline' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.declineDoc(req, env, h, ip, ipHash); }
+      if (P === '/doc/decline' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return tooMany(h, 's:' + ip, 'Too many attempts, wait a minute.'); return D.declineDoc(req, env, h, ip, ipHash); }
       if (P === '/doc/templates' && req.method === 'GET') return D.templateCatalogue(req, env, h);
-      if (P === '/doc/counter' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); const who = (await Accounts.readSession(env, req)) || await D.auth(req, env); if (!who && (req.headers.get('Authorization') || '').startsWith('Bearer ') && D.noteAuthFailure(ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.counterDoc(req, env, h, who); }
-      if (P === '/doc/history' && req.method === 'GET') { if (rateLimited('hc:' + ip, DOC_LIMITS.historyComparePerIp)) return tooMany(h, 'hc:' + ip); const who = (await Accounts.readSession(env, req)) || await D.auth(req, env); if (!who && (req.headers.get('Authorization') || '').startsWith('Bearer ') && D.noteAuthFailure(ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.historyDoc(req, url, env, h, who); }
-      if (P === '/doc/verify' && req.method === 'GET') { if (rateLimited('vf:' + ip, 30)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return D.verifyDoc(url, env, h); }
-      if (P === '/account/register' && req.method === 'POST') { if (rateLimited('reg:' + ip, 5)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return Accounts.register(req, env, h); }
-      if (P === '/account/login' && req.method === 'POST') { if (rateLimited('login:' + ip, 8)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return Accounts.login(req, env, h); }
-      if (P === '/account/forgot' && req.method === 'POST') { if (rateLimited('forgot:' + ip, 5)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return Accounts.forgot(req, env, h); }
-      if (P === '/account/reset' && req.method === 'POST') { if (rateLimited('reset:' + ip, 8)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return Accounts.reset(req, env, h); }
-      if (P === '/account/verify' && req.method === 'POST') { if (rateLimited('ver:' + ip, 8)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return Accounts.verify(req, env, h); }
+      if (P === '/doc/counter' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return tooMany(h, 's:' + ip, 'Too many attempts, wait a minute.'); const who = (await Accounts.readSession(env, req)) || await D.auth(req, env); if (!who && (req.headers.get('Authorization') || '').startsWith('Bearer ') && D.noteAuthFailure(ip)) return authFailLimited(h); return D.counterDoc(req, env, h, who); }
+      if (P === '/doc/history' && req.method === 'GET') { if (rateLimited('hc:' + ip, DOC_LIMITS.historyComparePerIp)) return tooMany(h, 'hc:' + ip); const who = (await Accounts.readSession(env, req)) || await D.auth(req, env); if (!who && (req.headers.get('Authorization') || '').startsWith('Bearer ') && D.noteAuthFailure(ip)) return authFailLimited(h); return D.historyDoc(req, url, env, h, who); }
+      if (P === '/doc/verify' && req.method === 'GET') { if (rateLimited('vf:' + ip, 30)) return tooMany(h, 'vf:' + ip, 'Too many attempts, wait a minute.'); return D.verifyDoc(url, env, h); }
+      if (P === '/account/register' && req.method === 'POST') { if (rateLimited('reg:' + ip, 5)) return tooMany(h, 'reg:' + ip, 'Too many attempts, wait a minute.'); return Accounts.register(req, env, h); }
+      if (P === '/account/login' && req.method === 'POST') { if (rateLimited('login:' + ip, 8)) return tooMany(h, 'login:' + ip, 'Too many attempts, wait a minute.'); return guardLogin(req, env, h, () => Accounts.login(req, env, h)); }
+      if (P === '/account/forgot' && req.method === 'POST') { if (rateLimited('forgot:' + ip, 5)) return tooMany(h, 'forgot:' + ip, 'Too many attempts, wait a minute.'); return guardForgot(req, env, h, () => Accounts.forgot(req, env, h)); }
+      if (P === '/account/reset' && req.method === 'POST') { if (rateLimited('reset:' + ip, 8)) return tooMany(h, 'reset:' + ip, 'Too many attempts, wait a minute.'); return Accounts.reset(req, env, h); }
+      if (P === '/account/verify' && req.method === 'POST') { if (rateLimited('ver:' + ip, 8)) return tooMany(h, 'ver:' + ip, 'Too many attempts, wait a minute.'); return Accounts.verify(req, env, h); }
       if (P === '/account/oauth/providers' && req.method === 'GET') return Oauth.providers(req, env, h);
       if (P === '/account/oauth/done.js' && req.method === 'GET') return Oauth.doneScript();
-      { const om = /^\/account\/oauth\/(google|apple|microsoft)\/(start|callback)$/.exec(P); if (om) { if (rateLimited('oauth:' + ip, 20)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); const oauthSession = (await Accounts.readSession(env, req)) || await D.auth(req, env); return om[2] === 'start' ? Oauth.start(req, env, h, om[1], oauthSession) : Oauth.callback(req, env, h, om[1], oauthSession); } }
+      { const om = /^\/account\/oauth\/(google|apple|microsoft)\/(start|callback)$/.exec(P); if (om) { if (rateLimited('oauth:' + ip, 20)) return tooMany(h, 'oauth:' + ip, 'Too many attempts, wait a minute.'); const oauthSession = (await Accounts.readSession(env, req)) || await D.auth(req, env); return om[2] === 'start' ? Oauth.start(req, env, h, om[1], oauthSession) : Oauth.callback(req, env, h, om[1], oauthSession); } }
       // Same lookup as before (session, then bearer key), done once above for the rate limit.
       const acct = principal;
       if (!acct) {
-        if ((req.headers.get('Authorization') || '').startsWith('Bearer ') && D.noteAuthFailure(ip)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h);
+        if ((req.headers.get('Authorization') || '').startsWith('Bearer ') && D.noteAuthFailure(ip)) return authFailLimited(h);
         return json({ ok: false, error: 'auth' }, 401, h);
       }
       if (P === '/account/me' && req.method === 'GET') return D.me(env, acct, h, url);
@@ -290,25 +294,25 @@ async function handle(req, env) {
       if (P === '/account/claim' && req.method === 'POST') return Accounts.claim(req, env, h, acct);
       if (P === '/account/identity' && req.method === 'GET') return IDV.read(env, acct, h);
       if (P === '/account/identity/start' && req.method === 'POST') return IDV.start(req, env, acct, h);
-      if (P === '/account/link' && req.method === 'POST') { if (rateLimited('l:' + ip, 10)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return linkToken(req, env, h, acct); }
+      if (P === '/account/link' && req.method === 'POST') { if (rateLimited('l:' + ip, 10)) return tooMany(h, 'l:' + ip, 'Too many attempts, wait a minute.'); return linkToken(req, env, h, acct); }
       if ((P === '/account/paypal-order' || P === '/account/paypal-capture') && req.method === 'POST') { if (rateLimited('o:' + ip, 10)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return P === '/account/paypal-order' ? PP.createOrder(req, env, h, acct, json) : PP.captureOrder(req, env, h, acct, json); }
       if (P === '/account/paypal-sub' && req.method === 'POST') { if (rateLimited('p:' + ip, 10)) return json({ ok: false, error: 'Too many attempts, wait a minute.' }, 429, h); return PP.claimSub(req, env, h, acct, json); }
-      if (P === '/doc/create' && req.method === 'POST') { if (rateLimited('c:' + ip, 15)) return json({ ok: false, error: 'Too many documents too fast, wait a minute.' }, 429, h); return D.createDoc(req, env, h, ip, ipHash, acct); }
+      if (P === '/doc/create' && req.method === 'POST') { if (rateLimited('c:' + ip, 15)) return tooMany(h, 'c:' + ip, 'Too many documents too fast, wait a minute.'); return D.createDoc(req, env, h, ip, ipHash, acct); }
       if (P === '/doc/draft' && req.method === 'GET') return D.readDraft(url, env, h, acct);
-      if (P === '/doc/draft' && req.method === 'POST') { if (rateLimited('draf:' + ip, 30)) return json({ ok: false, error: 'Too many documents too fast, wait a minute.' }, 429, h); return D.saveDraft(req, env, h, acct); }
-      if (P === '/doc/send' && req.method === 'POST') { if (rateLimited('c:' + ip, 15)) return json({ ok: false, error: 'Too many documents too fast, wait a minute.' }, 429, h); return D.sendDraft(req, env, h, ipHash, acct); }
-      if (P === '/doc/invite' && req.method === 'POST') { if (rateLimited('inv:' + ip, 8)) return json({ ok: false, error: 'Too many invitations, wait a minute.' }, 429, h); return D.inviteDoc(req, env, h, acct); }
+      if (P === '/doc/draft' && req.method === 'POST') { if (rateLimited('draf:' + ip, 30)) return tooMany(h, 'draf:' + ip, 'Too many documents too fast, wait a minute.'); return D.saveDraft(req, env, h, acct); }
+      if (P === '/doc/send' && req.method === 'POST') { if (rateLimited('c:' + ip, 15)) return tooMany(h, 'c:' + ip, 'Too many documents too fast, wait a minute.'); return D.sendDraft(req, env, h, ipHash, acct); }
+      if (P === '/doc/invite' && req.method === 'POST') { if (rateLimited('inv:' + ip, 8)) return tooMany(h, 'inv:' + ip, 'Too many invitations, wait a minute.'); return D.inviteDoc(req, env, h, acct); }
       if (P === '/doc/compare' && req.method === 'GET') { if (rateLimited('hc:' + ip, DOC_LIMITS.historyComparePerIp)) return tooMany(h, 'hc:' + ip); return D.compareDoc(url, env, h, acct); }
       if (P === '/doc/cancel' && req.method === 'POST') return D.cancelDoc(req, env, h, acct);
       if (P === '/doc/accept' && req.method === 'POST') return D.acceptDoc(req, env, h, acct);
       return json({ error: 'not found' }, 404, h);
     }
     if (P === '/fx/suggest' && req.method === 'GET') {
-      if (rateLimited('fx:' + ip, 30)) return json({ ok: false, error: 'Too many requests, wait a minute.' }, 429, h);
+      if (rateLimited('fx:' + ip, 30)) return tooMany(h, 'fx:' + ip, 'Too many requests, wait a minute.');
       return FX.suggest(req, env, h);
     }
     if (P === '/fx/rates' && req.method === 'GET') {
-      if (rateLimited('fx:' + ip, 30)) return json({ ok: false, error: 'Too many requests, wait a minute.' }, 429, h);
+      if (rateLimited('fx:' + ip, 30)) return tooMany(h, 'fx:' + ip, 'Too many requests, wait a minute.');
       return FX.rates(req, env, h);
     }
     if (req.method !== 'GET') return json({ error: 'method' }, 405, h);

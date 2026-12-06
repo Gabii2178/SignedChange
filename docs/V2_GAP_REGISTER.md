@@ -420,3 +420,55 @@ All are open until fixed and accepted:
 - SEC-15 exception text on the PayPal claim route
 - SEC-22 enumeration by timing on register and forgot
 - SEC-23 weak-password acceptance
+
+## 8. Phase 1 multi-agent integration update (owner brief t339u, 6 Dec 2026, WAT)
+
+Source: integration candidate in `/workspace/p1-integration` (base `f4f1231`, staged, **uncommitted, not pushed**), built from the deliveries of SC Scout, SC Gatekeeper, SC Admin, SC Agreements and SC Messenger. Evidence labels (t339u §7): **Implemented** = code in the candidate; **Tested locally** = Miniflare / local Chrome on the box, Node 24.22.1 and 22.23.5. Nothing below is tested in CI, independently reviewed at stage 2, deployed, verified on the live preview, or accepted. Per-finding detail: `docs/V2_PHASE1_SECURITY_REVIEW.md` (integration annotation). No existing ID is dropped or downgraded.
+
+### 8.1 New gaps (Scout revision, Admin, Messenger) and their status in the candidate
+
+| ID | Severity | Gap | Status in candidate | Evidence | Owner / next |
+|---|---|---|---|---|---|
+| SEC-24 / MIG-01 | High | Claim from a provider-only account left the legacy account with no credential | Implemented (interim 409 `claim-oauth-only`), Tested locally | accounts.js `claim`; accounts.mjs 17; phase1-claim-oauth-regressions | Owner decision D1; read-only S0 inventory for existing victims |
+| SEC-30 | Medium | Pre-account takeover through OAuth auto-link by email | Implemented, Tested locally (**behaviour change**: cold OAuth to a password account clears the password and revokes sessions) | oauth.js `linkIdentity` | Owner acknowledgement of the behaviour change |
+| SEC-25 | Medium | Revocation undone by sliding renewal on stale KV | Implemented, Tested locally; residual one-request window | accounts.js `sessrev:` | DO-backed sessions (SEC-14 class), Phase 2 |
+| SEC-26 | Medium | Concurrent logins drop sessions from the index | Implemented, Tested locally; residual race | accounts.js index merge, `acct.sva` | Same as SEC-25 |
+| SEC-27 | Low | Retired account still authenticates with its key | Implemented, Tested locally | docs.js `auth`; accounts.mjs 20 | Stage 2 |
+| SEC-28 | Low | Cross-site simple POSTs on unauthenticated routes | Implemented, Tested locally | request-guard.js; ratelimit-shared C1-C19 | Stage 2 |
+| SEC-29 / Inspector F1 | Low (prod blocker) | OAuth bind cookie fails on split origin | Implemented, Tested locally (Miniflare; app.js hand-off also in headless Chrome against the local harness, step 6) | oauth.js `start`/`validateReturnUrl`/`DONE_JS`; site/app.js | Real-browser check before any production deploy |
+| SEC-31 | Low | Signing/view tokens in API query strings | NOT STARTED | Scout review | Phase 2+ |
+| SEC-32..34 | Info | Key reuse, no password change, revocation writes with no TTL | NOT STARTED | Scout review | Backlog |
+| ADM-H1 | High | No per-account login throttle | Implemented, Tested locally (10 / 15 min per email, existing GIFT_LOCK DO) | ratelimit.js `guardLogin` | **Owner decision: lockout trade-off** |
+| ADM-H2 | High | Reset-mail flooding of a victim | Implemented, Tested locally (3 / h per email) | ratelimit.js `guardForgot` | Stage 2 |
+| ADM-M1 | Medium | Verification resend loop | Mitigated, Tested locally | guardLogin + accounts.js `takeMailSlot` (5 / h) | — |
+| ADM-M2, ADM-M3 | Medium | Limiter clear-all on overflow; IPv6 per-address buckets | Implemented, Tested locally | ratelimit.js `createLimiter` | — |
+| ADM-M4 | Medium | `/ipn`, `/paypal-webhook` have no rate limit | NOT STARTED (payments excluded) | index.js | Phase 6, owner approval |
+| ADM-L1 | Low | Access-certs fetch failure not cached | Implemented, Tested locally (30 s backoff) | ops/auth.js | — |
+| ADM-L2..L5 | Low | docs.js second auth-failure map; invite slot not refunded; DO `rl:`/`newacct:`/`invday:` never reclaimed; `/verify`+`/check` unprefixed key | NOT STARTED | Admin report | Phase 2 |
+| DEF-1 | Low-Medium | Non-object JSON body gave a 500 | Implemented (router guard and handler), Tested locally | request-guard.js, accounts.js | — |
+| DEF-2 | Low-Medium | Bogus bearers locked genuine users out on a shared IP | Implemented, Tested locally | index.js `afh:` ceiling | — |
+| MIG-02 | Medium | Claim is irreversible (`kh` deleted, no copy) | NOT STARTED (design §5.2 `khRetired`) | migration design | Phase 2 |
+| MIG-04 | Medium | `grantPro` can replace a `life` pointer with a weaker one | NOT STARTED (payments/Lifetime excluded) | docs.js `grantPro` | Owner decision D5 |
+| INT-1 / S2-F1 | Medium (found at integration; Inspector stage 2: Low residual) | Gatekeeper's `#session=` hand-off in `site/app.js` would accept a crafted link and sign the browser into another account (login CSRF through the fragment); stage 2 found the guard untested and the marker left behind after a same-origin success or an abandoned sign-in | **Fixed at step 6: Implemented / Tested locally, not re-reviewed.** Marker read and removed on every page load and cleared by `done.js` on the same-origin path; one-time value `n` (tab-generated, Worker-validated, stored as `hn`, echoed in the fragment, compared, single use) | site/app.js `consumeOauthSession`; oauth.js `start`/`DONE_JS`; `site/test/oauth-handoff-browser.mjs` (8), phase1-security (+3), oauth.mjs (+1) | Optional Inspector re-review; real-browser split-origin check with the verification gate |
+| GAP-REC-OAUTH-1 (S2-F2) | Low (owner product decision) | **Google-only account recovery after SEC-30:** after a cold Google link the password is cleared and `forgot` issues a reset only when a password exists, so there is no password-reset path; if Google access is lost there is no recovery | OPEN, deferred to the owner (recovery policy deliberately unchanged, boundary 16). Options: (a) allow `forgot` to set a first password; (b) Google remains the only recovery path; (c) a support-assisted path | accounts.js `forgot`; oauth.js `linkIdentity` (SEC-30); Inspector stage 2 S2-F2; implementation report §17 O1 | Owner: decision O1. If (a) or (c): SC Gatekeeper (+ Agreements for the migration design) in Phase 2 |
+| GAP-SEC07-BROWSER (Inspector F2 / S2-F3) | Low | SEC-07 (OAuth completion page under `script-src 'self'`) and SEC-29 split-origin flow are proven offline only, not in a real browser on a guarded preview | OPEN | Inspector stage 1 F2; stage 2 S2-F3; oauth.js `done.js` tests | Owner: coordinator with owner approval of a preview deploy of an exact candidate commit. Next: preview verification gate before any Phase 2 start / production deploy |
+| MIG-03 / Inspector F4 (S2-F4) | Medium (Inspector: Low) | `ownsData` trusts `acct.pro` or one `adoc:` key; a document missing from the `adoc:` index would not trigger `claim-would-strand`; the guard is check-then-write over KV | OPEN (DEFERRED by Gatekeeper) | accounts.js `ownsData`/`claim`; migration design §5.3 | Owner: SC Gatekeeper (accounts.js) with SC Agreements (design); needs decision D7 (DO-serialise claim or accept). Next: Phase 2 |
+| GAP-SEC29-WORKERS-DEV (Inspector residual info) | Info | `isCallbackOriginAllowed` accepts any `*.workers.dev` request hostname as the OAuth callback origin; only hosts already routed to this Worker can reach it | OPEN, accepted for now | oauth.js `isCallbackOriginAllowed` | SC Gatekeeper: tighten to a configured `WORKER_ORIGIN` before production (Phase 2) |
+
+### 8.2 Updates to existing entries
+
+- **SEC-11** (per-isolate limits): partly addressed. Login and forgot per-email limits are global through the existing `GIFT_LOCK` DO (no new binding); all per-IP limits remain per isolate. Moves from NOT STARTED to IMPLEMENTED (partial), Tested locally.
+- **SEC-12** (PBKDF2 version): Implemented, Tested locally (`alg`/`iter` fields, upgrade on login, 100,000 iterations). The hosted iteration limit is still unverified.
+- **SEC-13** (tokens in localStorage): still open; the split-origin OAuth hand-off adds one more path that writes the session to `localStorage`.
+- **SEC-22** (register/forgot timing): still open. Unverified login now returns the generic 401 with a silent resend (Gatekeeper), which removes the 403 enumeration signal on login.
+- **SEC-04 / Inspector F3**: refusal tests now prove the bind check (token-exchange mock never called).
+- **G10** (security review) stays IN PROGRESS until Inspector stage 2.
+- **G11** (per-isolate limits): see SEC-11 above.
+
+### 8.3 Unresolved security risks after integration (explicit)
+
+Open until fixed and accepted: GAP-REC-OAUTH-1, GAP-SEC07-BROWSER, MIG-03 / F4, GAP-SEC29-WORKERS-DEV, SEC-09, SEC-10, SEC-11 (per-IP parts), SEC-13, SEC-14, SEC-15, SEC-22, SEC-23, SEC-31, MIG-02, MIG-03, MIG-04, ADM-M4, ADM-L2..L5, the residual windows of SEC-25/SEC-26, and the unverified real-browser behaviour of SEC-07 and SEC-29.
+
+### 8.4 Step 6: Inspector stage 2 (PASS WITH CONDITIONS, all Low) and integrator response
+
+Label for the Inspector: **Independently reviewed (PASS WITH CONDITIONS)**. The S2-F1 fix is **Implemented / Tested locally, not re-reviewed**. Findings: S2-F1 fixed (INT-1 row above); S2-F2 deferred to the owner (GAP-REC-OAUTH-1); S2-F3 = Stage 1 F2 and S2-F4 = Stage 1 F4 kept open with owners and next phase (rows above and §8.1 MIG-03). See `docs/V2_PHASE1_INSPECTOR_REPORT.md`, "Integrator response".
