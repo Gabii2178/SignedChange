@@ -1,5 +1,43 @@
 # SignedChange V2: API security contract
 
+> **Closure correction (Phase 1 closure integrator, 6 Dec 2026, WAT).** The Phase 1 integration candidate described in this file is commit `ee8607f6f0035a32cc0d57da7c223b4846a6221e` on `Gabii2178-patch-1`. It is **pushed**, and GitHub Actions run 47600768734 passed on it. Statements below that the candidate is "uncommitted", "staged" or "not pushed" are historical. Where this banner and the body disagree, this banner and the closure reports (`docs/V2_PHASE1_SECURITY_CLOSURE_REVIEW.md`, `_AUTH_RECOVERY_CLOSURE.md`, `_RATE_LIMIT_CLOSURE.md`, `_DATA_CLOSURE.md`, `_FINAL_TEST_REPORT.md`) take precedence. No status in this file is ACCEPTED.
+
+Contract changes in the closure candidate (the body is updated in place where marked "Closure"):
+- OAuth `start` accepts as `redirect_uri` origin only `SITE_ORIGIN`, `OAUTH_ALLOWED_ORIGINS` or the fixture host: the same set `callback` enforces.
+- Verify and reset tokens are single use under concurrency.
+- `/account/new` is capped at 5 per day per network (IPv6 /64).
+
+| Evidence axis | State at the time of this correction |
+|---|---|
+| Local tests, ee8607f | 53/53 suites, 1638 counted checks, 0 fail on Node 22.23.5 and 24.22.1 (SC Admin, `docs/V2_PHASE1_FINAL_TEST_REPORT.md`) |
+| Local tests, closure candidate | See the integrator section of `docs/V2_PHASE1_FINAL_TEST_REPORT.md` (Node 22 and 24, all six groups) |
+| GitHub Actions | ee8607f: run 47600768734 (`preview-guard` workflow; jobs `preview-guard`, `local-suites (22)`, `local-suites (24)`), conclusion success. Closure commit: **pending** |
+| Mocked OAuth | Fixture IdP and mocked Google token endpoint, local Miniflare only: tested locally |
+| Real Google | **NOT performed** |
+| Real browser | Local headless Chrome against local Miniflare only (e.g. `site/test/oauth-handoff-browser.mjs`). No real-browser run against a deployed site |
+| Preview deploy | **NOT performed** |
+| Owner acceptance | **NOT given** |
+
+Closure candidate code changes (commit SHA TBD; details in the "Integrator note" of each closure report):
+- OAuth `start` and `callback` use one origin predicate, `isOAuthOriginAllowed`, so `start` no longer accepts any `*.workers.dev` host (L3/C1). A split-origin deployment must list the Worker origin in `OAUTH_ALLOWED_ORIGINS`.
+- The SEC-30 cold auto-link is audited as `oauth-autolink` (with `passwordCleared`), and a signed-in link as `oauth-link`.
+- `ownsData` also reads the durable `used:<id>` counter and fails closed (DEF-1 / F4 / MIG-03).
+- The `/account/new` 5-per-day cap is keyed per IPv6 /64. `noteAuthFailure` uses the shared limiter (/64, no clear-all; still per isolate).
+- Verify and reset tokens are spent atomically on the existing `GIFT_LOCK` DO before use (SEC-14).
+- `eraseDoc` pages through `adoc:` (DEF-7).
+- New suite: `worker/test/phase1-closure-regressions.mjs` (29 checks; 14 fail against ee8607f).
+Owner decisions (B1, O1, D1-D9, L1) are in `docs/V2_PHASE1_OWNER_DECISIONS.md`, all **Awaiting owner**. The final inspector review, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is **pending**.
+
+There is no `site/done.js` file. "done.js" in Phase 1 documents means the Worker route `GET /account/oauth/done.js`, served from the `DONE_JS` constant in `worker/src/oauth.js` (`doneScript`). The S2-F1 client half is in `site/app.js`.
+
+Line references at the closure candidate (`worker/src/`; the body of this file keeps the references of the commit it was written against):
+- accounts.js: `audit` 81, `issueToken` 142, `register` 164, `login` 188, `readSession` 295, `verify` 323, `forgot` 341 (reset gate 350), `reset` 358, `revokeAll` 379, `legacyOk` 422, `ownsData` 438, `claim` 445-492 (`claim-would-strand` 460, `claim-oauth-only` 465).
+- oauth.js: `isOAuthOriginAllowed` 106, `validateReturnUrl` 111, `doneHtml` 148, `DONE_JS` 156, `doneScript` 157, `start` 200, `linkIdentity` 374 (SEC-30 cold branch 403-423), `callback` 440.
+- docs.js: `docsUsed` 26, `spendOnce` 35, `noteAuthFailure` 49, `auth` 52, `newAccount` 73, `grantPro` 98, `createDoc` 332, `adoc:` writes 398 and 563, `saveDraft` 516, `eraseDoc` 791, `canReadDoc` 1238, `me` 1412.
+- index.js: `DOC_LIMITS` 27, `linkToken` 194, SEC-28 guard 262, `/account/new` 268, `/account/login` 280, `/account/claim` 297, `/doc/create` 303, `/doc/draft` POST 305, `/doc/send` 306.
+
+---
+
 Created in Phase 1 (owner brief t338u, 6 Dec 2026, WAT). This file is the reference for every later phase. A change to anything here needs SC Gatekeeper review and the coordinator's sign-off on `worker/src/index.js`.
 
 ## 1. Credentials (one architecture, two legacy-compatible transports)
@@ -30,7 +68,7 @@ Rules:
 
 ## 3. OAuth flow contract
 
-1. `GET /account/oauth/<provider>/start[?return=<url>][&n=<one-time value>]` returns a 302, or `{ok, url}` for JSON callers. **Integration candidate:** `return` must be an allow-listed site origin (`SITE_ORIGIN` / `OAUTH_ALLOWED_ORIGINS`, https only, no credentials) with path `/app.html`, no query, and hash empty or `#account`; otherwise `400`. Missing `return` defaults to `SITE_ORIGIN/app.html#account`. It is stored in the state row. The callback `redirect_uri` origin must be an allowed origin, a configured `WORKER_ORIGIN`/`API_ORIGIN`, or a `*.workers.dev` host serving the Worker. Both set `__Host-sc_oauth` (Secure, HttpOnly, SameSite=None, 10 minutes) on real-provider flows. The state row stores the hash of that value.
+1. `GET /account/oauth/<provider>/start[?return=<url>][&n=<one-time value>]` returns a 302, or `{ok, url}` for JSON callers. **Integration candidate:** `return` must be an allow-listed site origin (`SITE_ORIGIN` / `OAUTH_ALLOWED_ORIGINS`, https only, no credentials) with path `/app.html`, no query, and hash empty or `#account`; otherwise `400`. Missing `return` defaults to `SITE_ORIGIN/app.html#account`. It is stored in the state row. The callback `redirect_uri` origin must be an allowed origin (`SITE_ORIGIN`, `OAUTH_ALLOWED_ORIGINS`, or the fixture host). **Closure:** `start` and `callback` share one predicate (`isOAuthOriginAllowed`). The former `WORKER_ORIGIN`/`API_ORIGIN`/`*.workers.dev` allowance in `start` is removed, so a split-origin deployment lists the Worker origin in `OAUTH_ALLOWED_ORIGINS`. Both set `__Host-sc_oauth` (Secure, HttpOnly, SameSite=None, 10 minutes) on real-provider flows. The state row stores the hash of that value.
 2. `GET|POST /account/oauth/<provider>/callback`: the state is single-use. The callback is refused unless the binding cookie matches (when the state was bound), the origin and redirect are allow-listed, the PKCE exchange succeeds, the ID token is valid (signature, issuer, audience, expiry, nonce), and linking is safe.
 3. The HTML completion page loads `GET /account/oauth/done.js` (same origin, `text/javascript`, `nosniff`). It writes only a `v2s.`-shaped session to `localStorage`. There is no inline script, so it works under `script-src 'self'`.
 4. **Integration candidate (split origin):** if the stored `return` is on another origin than the Worker, `done.js` re-checks it (http/https, no credentials, `/app.html`, no query) and navigates to `<return>#session=<v2s token>&n=<one-time value>`. The one-time value `n` is generated by the starting tab (18 random bytes), sent as `&n=` on `/start` (the Worker accepts only `^[\w-]{16,64}$`, otherwise 400), stored in the state row as `hn` and echoed only on the cross-origin fragment. `site/app.js` stores `{t, n}` in `sessionStorage` key `sc_oauth_pending` when it starts Google sign-in, **reads and removes it on every page load**, and accepts the fragment only if `n` equals the stored value and `t` is less than 10 minutes old; the marker is therefore single use. On the same-origin path `done.js` also clears the marker. A `#session=` link without a matching marker and value is discarded (login-CSRF guard, INT-1 / S2-F1). Tested locally in headless Chrome against the local harness; not verified on a real preview or production split origin.

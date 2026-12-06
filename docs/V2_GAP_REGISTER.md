@@ -1,5 +1,40 @@
 # SignedChange V2 — Gap register
 
+> **Closure correction (Phase 1 closure integrator, 6 Dec 2026, WAT).** The Phase 1 integration candidate described in this file is commit `ee8607f6f0035a32cc0d57da7c223b4846a6221e` on `Gabii2178-patch-1`. It is **pushed**, and GitHub Actions run 47600768734 passed on it. Statements below that the candidate is "uncommitted", "staged" or "not pushed" are historical. Where this banner and the body disagree, this banner and the closure reports (`docs/V2_PHASE1_SECURITY_CLOSURE_REVIEW.md`, `_AUTH_RECOVERY_CLOSURE.md`, `_RATE_LIMIT_CLOSURE.md`, `_DATA_CLOSURE.md`, `_FINAL_TEST_REPORT.md`) take precedence. No status in this file is ACCEPTED.
+
+The Phase 1 integration section below was written before the push. Gaps added at closure, and status changes, are at the end of this file. No existing ID is dropped or downgraded.
+
+| Evidence axis | State at the time of this correction |
+|---|---|
+| Local tests, ee8607f | 53/53 suites, 1638 counted checks, 0 fail on Node 22.23.5 and 24.22.1 (SC Admin, `docs/V2_PHASE1_FINAL_TEST_REPORT.md`) |
+| Local tests, closure candidate | See the integrator section of `docs/V2_PHASE1_FINAL_TEST_REPORT.md` (Node 22 and 24, all six groups) |
+| GitHub Actions | ee8607f: run 47600768734 (`preview-guard` workflow; jobs `preview-guard`, `local-suites (22)`, `local-suites (24)`), conclusion success. Closure commit: **pending** |
+| Mocked OAuth | Fixture IdP and mocked Google token endpoint, local Miniflare only: tested locally |
+| Real Google | **NOT performed** |
+| Real browser | Local headless Chrome against local Miniflare only (e.g. `site/test/oauth-handoff-browser.mjs`). No real-browser run against a deployed site |
+| Preview deploy | **NOT performed** |
+| Owner acceptance | **NOT given** |
+
+Closure candidate code changes (commit SHA TBD; details in the "Integrator note" of each closure report):
+- OAuth `start` and `callback` use one origin predicate, `isOAuthOriginAllowed`, so `start` no longer accepts any `*.workers.dev` host (L3/C1). A split-origin deployment must list the Worker origin in `OAUTH_ALLOWED_ORIGINS`.
+- The SEC-30 cold auto-link is audited as `oauth-autolink` (with `passwordCleared`), and a signed-in link as `oauth-link`.
+- `ownsData` also reads the durable `used:<id>` counter and fails closed (DEF-1 / F4 / MIG-03).
+- The `/account/new` 5-per-day cap is keyed per IPv6 /64. `noteAuthFailure` uses the shared limiter (/64, no clear-all; still per isolate).
+- Verify and reset tokens are spent atomically on the existing `GIFT_LOCK` DO before use (SEC-14).
+- `eraseDoc` pages through `adoc:` (DEF-7).
+- New suite: `worker/test/phase1-closure-regressions.mjs` (29 checks; 14 fail against ee8607f).
+Owner decisions (B1, O1, D1-D9, L1) are in `docs/V2_PHASE1_OWNER_DECISIONS.md`, all **Awaiting owner**. The final inspector review, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is **pending**.
+
+There is no `site/done.js` file. "done.js" in Phase 1 documents means the Worker route `GET /account/oauth/done.js`, served from the `DONE_JS` constant in `worker/src/oauth.js` (`doneScript`). The S2-F1 client half is in `site/app.js`.
+
+Line references at the closure candidate (`worker/src/`; the body of this file keeps the references of the commit it was written against):
+- accounts.js: `audit` 81, `issueToken` 142, `register` 164, `login` 188, `readSession` 295, `verify` 323, `forgot` 341 (reset gate 350), `reset` 358, `revokeAll` 379, `legacyOk` 422, `ownsData` 438, `claim` 445-492 (`claim-would-strand` 460, `claim-oauth-only` 465).
+- oauth.js: `isOAuthOriginAllowed` 106, `validateReturnUrl` 111, `doneHtml` 148, `DONE_JS` 156, `doneScript` 157, `start` 200, `linkIdentity` 374 (SEC-30 cold branch 403-423), `callback` 440.
+- docs.js: `docsUsed` 26, `spendOnce` 35, `noteAuthFailure` 49, `auth` 52, `newAccount` 73, `grantPro` 98, `createDoc` 332, `adoc:` writes 398 and 563, `saveDraft` 516, `eraseDoc` 791, `canReadDoc` 1238, `me` 1412.
+- index.js: `DOC_LIMITS` 27, `linkToken` 194, SEC-28 guard 262, `/account/new` 268, `/account/login` 280, `/account/claim` 297, `/doc/create` 303, `/doc/draft` POST 305, `/doc/send` 306.
+
+---
+
 Prepared 1 December 2026, 03:01 WAT (Africa/Lagos, UTC+1). Owner request t304u, Phase A documentation. Prepared by SC Scout.
 
 **Source of truth:** `docs/V2_PHASE_A_ENVIRONMENT_AUDIT.md`. This register records unresolved issues from that audit. It does not rewrite the audit, and it does not upgrade any unverified item to verified. No gap is ACCEPTED or closed in this pass.
@@ -423,7 +458,7 @@ All are open until fixed and accepted:
 
 ## 8. Phase 1 multi-agent integration update (owner brief t339u, 6 Dec 2026, WAT)
 
-Source: integration candidate in `/workspace/p1-integration` (base `f4f1231`, staged, **uncommitted, not pushed**), built from the deliveries of SC Scout, SC Gatekeeper, SC Admin, SC Agreements and SC Messenger. Evidence labels (t339u §7): **Implemented** = code in the candidate; **Tested locally** = Miniflare / local Chrome on the box, Node 24.22.1 and 22.23.5. Nothing below is tested in CI, independently reviewed at stage 2, deployed, verified on the live preview, or accepted. Per-finding detail: `docs/V2_PHASE1_SECURITY_REVIEW.md` (integration annotation). No existing ID is dropped or downgraded.
+Source: integration candidate in `/workspace/p1-integration` (base `f4f1231`, staged, uncommitted and not pushed at that time [closure correction: now commit ee8607f, pushed; CI run 47600768734 passed]), built from the deliveries of SC Scout, SC Gatekeeper, SC Admin, SC Agreements and SC Messenger. Evidence labels (t339u §7): **Implemented** = code in the candidate; **Tested locally** = Miniflare / local Chrome on the box, Node 24.22.1 and 22.23.5. Nothing below is tested in CI, independently reviewed at stage 2, deployed, verified on the live preview, or accepted. Per-finding detail: `docs/V2_PHASE1_SECURITY_REVIEW.md` (integration annotation). No existing ID is dropped or downgraded.
 
 ### 8.1 New gaps (Scout revision, Admin, Messenger) and their status in the candidate
 
@@ -472,3 +507,40 @@ Open until fixed and accepted: GAP-REC-OAUTH-1, GAP-SEC07-BROWSER, MIG-03 / F4, 
 ### 8.4 Step 6: Inspector stage 2 (PASS WITH CONDITIONS, all Low) and integrator response
 
 Label for the Inspector: **Independently reviewed (PASS WITH CONDITIONS)**. The S2-F1 fix is **Implemented / Tested locally, not re-reviewed**. Findings: S2-F1 fixed (INT-1 row above); S2-F2 deferred to the owner (GAP-REC-OAUTH-1); S2-F3 = Stage 1 F2 and S2-F4 = Stage 1 F4 kept open with owners and next phase (rows above and §8.1 MIG-03). See `docs/V2_PHASE1_INSPECTOR_REPORT.md`, "Integrator response".
+
+## 9. Phase 1 closure (6 Dec 2026, WAT)
+
+Base `ee8607f`, pushed; CI run 47600768734 passed. Closure candidate commit SHA TBD. **Tested locally** means Miniflare or local headless Chrome, Node 22.23.5 and 24.22.1. Nothing here is deployed, tested against real Google or hosted KV, or accepted by the owner. No existing ID is dropped or downgraded.
+
+### 9.1 Status changes
+
+| ID | Before | Closure candidate | Evidence |
+|---|---|---|---|
+| MIG-03 / Inspector F4 / S2-F4 / DEF-1 (`ownsData` trusts `adoc:`) | OPEN | **Implemented, Tested locally.** The durable `used:` counter is also read, and the check fails closed. Residual: never-sent drafts are not counted by `used:`. Still OPEN until CI runs and the change is accepted | phase1-closure-regressions OWN |
+| GAP-SEC29-WORKERS-DEV | OPEN, accepted for now | **Implemented, Tested locally.** `start` no longer accepts any `*.workers.dev` host; it shares `isOAuthOriginAllowed` with `callback` | closure-regressions L3 |
+| SEC-14 (single-use tokens) | OPEN | **Implemented, Tested locally** for verify and reset (atomic DO spend, fail closed). The OAuth state row still uses KV delete-then-validate. Hosted KV not tested | closure-regressions TOK |
+| SEC-11 (per-isolate limits) | IMPLEMENTED (partial) | Partial. The `/account/new` cap is per /64 (DO). `noteAuthFailure` is /64 with no clear-all, but **still per isolate** | closure-regressions NEW, NAF |
+| DEF-7 (`eraseDoc` single page) | (new at closure) | **Implemented, Tested locally** | closure-regressions ERA |
+
+### 9.2 New gaps found at closure
+
+| ID | Severity | Gap | Status | Source | Owner / next |
+|---|---|---|---|---|---|
+| GAP-DOS-EMAIL-THROTTLE (DOS-1, DOS-2, L5) | Medium-High (availability) | Anyone who knows an email can keep that customer's password login (10 per 15 min) and reset mail (3 per hour) blocked indefinitely; a correct password from the victim's own IP is refused | OPEN | Rate-limit closure §0, §3 | Owner L1 |
+| GAP-DOS-RESET-REPLACE (DOS-3) | Medium | An attacker's forgot request deletes the victim's live reset token | OPEN | Rate-limit closure DOS-3 | Owner L1 |
+| GAP-DOS-RESET-NOCLEAR (DOS-4) | Low-Medium | A successful reset does not clear the login counter | OPEN | Rate-limit closure DOS-4 | Owner L1 |
+| GAP-DOS-NAT (DOS-5) | Low | Per-IP `login:` 8/min counts successes; a shared NAT can lock itself out | OPEN | Rate-limit closure DOS-5 | Owner L1 |
+| GAP-DO-STORAGE (DOS-7) | Low | Rate-limit DO names (and, since the closure, `spent:` token names) are never cleaned up | OPEN | Rate-limit closure DOS-7 | Proposed (DO class change) |
+| GAP-COLD-LINK-LOCKOUT (Scout L1) | Medium (lockout) | A cold Google sign-in permanently removes a verified customer's password and signs them out everywhere; forgot sends no reset | OPEN | Security closure L1; auth closure §A | Owner B1 + O1 |
+| GAP-CLAIM-PROVIDER-LOSS (Scout L2, DEF-3) | Low | A password+Google account loses Google sign-in after claiming a key | OPEN | Security closure L2; data closure DEF-3 | Owner D1 |
+| GAP-LIFETIME-OVERWRITE (DEF-4) | Medium (payment-adjacent) | `grantPro` lets a subscription or gift pointer replace a live Lifetime pointer | OPEN | Data closure DEF-4 | Owner D5 |
+| GAP-CLAIM-RACE (DEF-2, MIG-03 residual) | Medium | A claim racing a document creation can orphan the document; a double claim can leave inconsistent `em:` rows | OPEN | Data closure DEF-2 | Owner D7 |
+| GAP-TTL-ALIGN (DEF-5) | Low-Medium | `adoc:` rows and photo blobs are not refreshed when `doc:` is rewritten | OPEN | Data closure DEF-5 | Owner D8 |
+| GAP-SPLIT-ORIGIN-CONFIG (Scout L3/L4, C2) | Low (fails closed) | Split-origin Google sign-in needs the Worker origin in `OAUTH_ALLOWED_ORIGINS`; `www.` and surge.sh origins are refused by the SEC-28 guard | OPEN | Security closure L3, L4 | Owner configuration; C2 deploy check proposed |
+| GAP-SVA-RMW (SEC-26 residual, C6, L7) | Low | `sva` lives inside `acct:<id>`, so a concurrent account write can erase it; same-millisecond edge | OPEN | Security closure C6 | Proposed with P5 |
+| GAP-FREEIP-V6 | Low | The monthly free-document cap per network (`freeip:`) still uses the raw-IP hash | OPEN | Rate-limit closure 4.1 | Proposed (audit-hash side effect) |
+| GAP-S0-INVENTORY (O-1) | Unknown | Existing victims (stranded claims, orphaned docs, downgraded Lifetime) cannot be counted without a read-only production inventory | OPEN | Data closure O-1 | Owner D1 (approval to read production) |
+
+### 9.3 Still open from earlier sections
+
+GAP-REC-OAUTH-1 (owner O1), GAP-SEC07-BROWSER (no deployed-browser check; preview deploy not performed), SEC-09, SEC-10, SEC-13, SEC-15, SEC-22, SEC-23, SEC-31, MIG-02, MIG-04, ADM-M4, ADM-L2..L5. The final inspector review, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is pending.

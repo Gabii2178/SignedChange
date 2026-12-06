@@ -31,6 +31,21 @@ function kvMock() {
     async delete(k) { m.delete(k); },
     async list() { return { keys: [], list_complete: true }; } };
 }
+// Closure (SEC-14): reset/verify now spend the token on the GIFT_LOCK DO first. Minimal in-memory model of the
+// existing DO counter ops ('use' with a limit, 'unuse', 'get'); serialised like a real DO per name.
+function giftLockMock() {
+  const counts = new Map();
+  return {
+    idFromName: name => name,
+    get: name => ({ fetch: async (_u, init) => {
+      const b = JSON.parse(init.body); const n = counts.get(name) || 0;
+      if (b.op === 'use') { if (b.limit != null && n >= b.limit) return Response.json({ ok: false, n }); counts.set(name, n + 1); return Response.json({ ok: true, n: n + 1 }); }
+      if (b.op === 'unuse') { if (n > 0) counts.set(name, n - 1); return Response.json({ ok: true }); }
+      if (b.op === 'get') return Response.json({ ok: true, n });
+      return Response.json({ ok: false }, { status: 400 });
+    } }),
+  };
+}
 const R = tok => { const hs = new Map([['User-Agent', 'regress'], ['Authorization', tok ? 'Bearer ' + tok : '']]); return { headers: { get: k => hs.get(k) || null } }; };
 const h = {};
 const day = 86400e3;
@@ -66,7 +81,7 @@ const day = 86400e3;
 
 // ---- SEC-26: parallel logins must all stay revocable (none may fall out of the index and survive revoke-all) ----
 {
-  const kv = kvMock(); const env = { PAYMENTS: kv };
+  const kv = kvMock(); const env = { PAYMENTS: kv, GIFT_LOCK: giftLockMock() };
   await kv.put('acct:acctB', JSON.stringify({ email: 'b@example.com', emailVerified: true, created: new Date().toISOString() }));
   kv.setDelay(5);
   const sessions = await Promise.all([1, 2, 3, 4, 5, 6].map(() => A.createSession(env, 'acctB', R())));

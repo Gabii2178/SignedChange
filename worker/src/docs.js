@@ -5,6 +5,7 @@ import { resolveTemplate, schemaFor, unknownFields, missingRequired, publicSchem
 // SignedChange v2: accounts, server-side documents, remote signing, server-side PDF, subscriptions.
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import qrcode from 'qrcode-generator';
+import { createLimiter } from './ratelimit.js';
 const enc = new TextEncoder();
 export const b64u = buf => { let s = ''; const a = new Uint8Array(buf); for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
 export const rand = n => b64u(crypto.getRandomValues(new Uint8Array(n)));
@@ -17,17 +18,36 @@ async function lock(env, name, body) {
   const stub = env.GIFT_LOCK.get(env.GIFT_LOCK.idFromName(name));
   return (await stub.fetch('https://lock/', { method: 'POST', body: JSON.stringify(body) })).json();
 }
+// Phase 1 closure (DEF-1 / F4 / MIG-03): the durable per-account document counter. It is
+// charged when a document is created or a draft is sent (createDoc, chargeDocument) and is
+// never reduced by erasing a document, so it still says "this account published documents"
+// after an adoc: row expired. Drafts that were never sent are not counted here.
+// Throws when the DO is unreachable; callers that refuse on ownership must fail closed.
+export async function docsUsed(env, id) {
+  const r = await lock(env, 'used:' + id, { op: 'get' });
+  const n = r && Number(r.n);
+  if (!Number.isFinite(n)) throw new Error('used-counter-unreadable');
+  return n;
+}
+// Phase 1 closure (SEC-14): spend a one-time token atomically on the GIFT_LOCK DO
+// (op 'use' with limit 1). Exactly one caller gets true for a given name, even when KV
+// still shows the token row to a parallel request. Any error is a refusal (fail closed).
+export async function spendOnce(env, name) {
+  try {
+    const r = await lock(env, 'spent:' + name, { op: 'use', limit: 1 });
+    return !!(r && r.ok === true);
+  } catch { return false; }
+}
 
 // ---------- accounts ----------
-const authFails = new Map();
+// Phase 1 closure (RL 4.2): the legacy /doc bearer-failure counter now uses the shared
+// createLimiter, so IPv6 callers are bucketed by /64 and an overflow evicts expired and
+// unblocked buckets first instead of clearing every bucket. Same numbers as before
+// (refused from the 9th failure within 60 s). It is still per isolate (in memory), like
+// every other per-IP bucket; the shared per-email DO counters are the brute-force control.
+const authFails = createLimiter();
 export function noteAuthFailure(ip) {
-  const now = Date.now();
-  const key = String(ip || 'unknown');
-  const hit = authFails.get(key);
-  if (!hit || now - hit.t > 60000) { authFails.set(key, { n: 1, t: now }); return false; }
-  hit.n++;
-  if (authFails.size > 5000) authFails.clear();
-  return hit.n > 8;
+  return authFails.hit('naf:' + String(ip || 'unknown'), 8, 60000);
 }
 export async function auth(req, env) {
   const m = /^Bearer ([\w-]{20,40})\.([\w-]{40,60})$/.exec(req.headers.get('Authorization') || '');
@@ -780,7 +800,17 @@ async function eraseDoc(env, id, acct, attCount) {
     await env.PAYMENTS.delete(`att:${id}:${i}`);
     await env.PAYMENTS.delete(`att:${id}:next:${i}`);
   }
-  if (acct) { const list = await env.PAYMENTS.list({ prefix: `adoc:${acct}:` }); for (const k of list.keys) if (k.name.endsWith(':' + id)) await env.PAYMENTS.delete(k.name); }
+  // Closure (DEF-7): page through the whole index; one list() call returns at most 1000 keys, newest first,
+  // so an older document of a busy account used to keep its adoc: row after erasure.
+  if (acct) {
+    let cursor;
+    for (let page = 0; page < 1000; page++) {
+      const list = await env.PAYMENTS.list({ prefix: `adoc:${acct}:`, ...(cursor ? { cursor } : {}) });
+      for (const k of list.keys) if (k.name.endsWith(':' + id)) await env.PAYMENTS.delete(k.name);
+      if (list.list_complete || !list.cursor) break;
+      cursor = list.cursor;
+    }
+  }
 }
 async function writeTerminal(state, env, id, life, doc, body) {
   if (life.status === 'deleted') { await eraseDoc(env, id, life.owner || (doc && doc.acct), life.attCount); await armShadow(state, env, doc || null); return; }

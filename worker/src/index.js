@@ -6,7 +6,7 @@ import * as FX from './fx.js';
 import * as IDV from './identity.js';
 import * as PP from './paypal-rest.js';
 import { routeOps } from './ops/handler.js';
-import { createLimiter, guardLogin, guardForgot } from './ratelimit.js';
+import { createLimiter, guardLogin, guardForgot, clientKey } from './ratelimit.js';
 import { guardUnauthPost, CSRF_GUARDED_ROUTES, guardNullBody, NULL_BODY_GUARDED_ROUTES } from './request-guard.js';
 const enc = new TextEncoder();
 // Phase 1 (Minibot 3): the per-isolate limiter now lives in ratelimit.js (IPv6 /64 bucketing,
@@ -262,7 +262,10 @@ async function handle(req, env) {
       if (req.method === 'POST' && CSRF_GUARDED_ROUTES.includes(P)) { const refused = guardUnauthPost(req, env, h); if (refused) return refused; }
       // DEF-1: a JSON `null` body is a generic 400, not a handler TypeError -> 500.
       if (req.method === 'POST' && NULL_BODY_GUARDED_ROUTES.includes(P)) { const refused = await guardNullBody(req, h); if (refused) return refused; }
-      if (P === '/account/new' && req.method === 'POST') return D.newAccount(env, ipHash, h);
+      // Phase 1 closure (RL 4.1): the 5-per-day new-account cap is keyed on the network (IPv6 /64,
+      // IPv4 unchanged: clientKey returns the plain address, so IPv4 keys stay the same as before).
+      // ipHash itself is unchanged because it is also stored as signing evidence.
+      if (P === '/account/new' && req.method === 'POST') return D.newAccount(env, (await sha256hex('ip:' + clientKey(ip))).slice(0, 24), h);
       if (P === '/account/identity/provider' && req.method === 'POST') return IDV.providerResult(req, env, h);
       if (P === '/doc/get' && req.method === 'GET') { if (rateLimited('s:' + ip, 20)) return tooMany(h, 's:' + ip, 'Too many attempts, wait a minute.'); return D.getForSigning(url, env, h); }
       if (P === '/doc/sign' && req.method === 'POST') { if (rateLimited('s:' + ip, 20)) return tooMany(h, 's:' + ip, 'Too many attempts, wait a minute.'); return D.signDoc(req, env, h, ip, ipHash); }

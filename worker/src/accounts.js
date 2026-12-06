@@ -4,7 +4,7 @@
 import { emailOk } from './mail.js';
 import { sendMail, mailTransport } from './email-adapter.js';
 import { renderTemplate } from './email-templates.js';
-import { sha256hex, rand } from './docs.js';
+import { sha256hex, rand, docsUsed, spendOnce } from './docs.js';
 
 const enc = new TextEncoder();
 // Hosted Cloudflare Workers has long capped WebCrypto PBKDF2 at 100,000 iterations
@@ -76,9 +76,12 @@ function passwordShape(value) {
   const s = String(value || '');
   return s.length >= 10 && s.length <= 200;
 }
-async function audit(env, acct, action) {
+// detail (optional) is a small object of non-secret facts (provider name, booleans). Never
+// put an email, password, token, provider subject or IP in it.
+export async function audit(env, acct, action, detail) {
   const at = new Date().toISOString();
-  await env.PAYMENTS.put(`aud:${acct}:${at}`, JSON.stringify({ action, at }), { expirationTtl: 365 * 86400 });
+  const row = detail && typeof detail === 'object' ? { ...detail, action, at } : { action, at };
+  await env.PAYMENTS.put(`aud:${acct}:${at}`, JSON.stringify(row), { expirationTtl: 365 * 86400 });
 }
 function testHost(req) {
   try {
@@ -324,11 +327,13 @@ export async function verify(req, env, h) {
   const hash = await sha256hex('ver:' + String(b.token || ''));
   const row = await env.PAYMENTS.get('ver:' + hash, 'json');
   if (!row || row.exp < Date.now()) return json({ ok: false, error: 'That confirmation code was not accepted.' }, 400, h);
+  // SEC-14 (closure): spend the token atomically before using it, then delete the KV row.
+  if (!await spendOnce(env, 'ver:' + hash)) return json({ ok: false, error: 'That confirmation code was not accepted.' }, 400, h);
+  await env.PAYMENTS.delete('ver:' + hash);
   const acct = await env.PAYMENTS.get('acct:' + row.acct, 'json');
   if (!acct) return json({ ok: false, error: 'That confirmation code was not accepted.' }, 400, h);
   acct.emailVerified = true;
   await env.PAYMENTS.put('acct:' + row.acct, JSON.stringify(acct));
-  await env.PAYMENTS.delete('ver:' + hash);
   await audit(env, row.acct, 'verify');
   return json({ ok: true }, 200, h);
 }
@@ -358,12 +363,14 @@ export async function reset(req, env, h) {
   const hash = await sha256hex('rst:' + String(b.token || ''));
   const row = await env.PAYMENTS.get('rst:' + hash, 'json');
   if (!row || row.exp < Date.now()) return json({ ok: false, error: 'That reset code was not accepted.' }, 400, h);
+  // SEC-14 (closure): spend the token atomically before the password changes, then delete the KV row.
+  if (!await spendOnce(env, 'rst:' + hash)) return json({ ok: false, error: 'That reset code was not accepted.' }, 400, h);
+  await env.PAYMENTS.delete('rst:' + hash);
   const acct = await env.PAYMENTS.get('acct:' + row.acct, 'json');
   if (!acct) return json({ ok: false, error: 'That reset code was not accepted.' }, 400, h);
   await writePassword(acct, b.password);
   acct.emailVerified = true;
   await env.PAYMENTS.put('acct:' + row.acct, JSON.stringify(acct));
-  await env.PAYMENTS.delete('rst:' + hash);
   await revokeAll(env, row.acct);
   await audit(env, row.acct, 'reset');
   return json({ ok: true }, 200, h);
@@ -424,10 +431,15 @@ async function legacyOk(env, legacy) {
   return { id: m[1], acct, match: r === 0 };
 }
 
+// Used only to REFUSE a claim (SEC-06), so every doubt counts as "owns data".
+// Closure (DEF-1 / F4 / MIG-03): an expired adoc: row no longer hides documents, because the
+// durable used:<id> counter on the GIFT_LOCK DO is also checked. If that counter cannot be
+// read, the claim is refused (fail closed). This never changes doc.acct or any signing link.
 async function ownsData(env, id, acct) {
   if (acct && acct.pro) return true;
   const listed = await env.PAYMENTS.list({ prefix: 'adoc:' + id + ':', limit: 1 });
-  return !!(listed && listed.keys && listed.keys.length);
+  if (listed && listed.keys && listed.keys.length) return true;
+  try { return (await docsUsed(env, id)) > 0; } catch { return true; }
 }
 
 export async function claim(req, env, h, session) {

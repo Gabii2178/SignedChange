@@ -163,8 +163,11 @@ await real.dispose();
 
 // ---- F1: split-origin start (site vs Worker) and return-URL allow-list ----
 const f1mock = googleTokenMock();
-const split = mk({ SITE_ORIGIN: 'https://signedchange.com', ENVIRONMENT: 'preview', GOOGLE_CLIENT_ID: 'preview-client', GOOGLE_CLIENT_SECRET: 'preview-secret-not-real' }, { fetchMock: f1mock.agent });
+// Closure (L3): start and callback share one origin predicate, so a split-origin deployment must list the Worker
+// origin in OAUTH_ALLOWED_ORIGINS (the callback already required this). The refusal without it is checked in
+// phase1-closure-regressions.mjs (L3).
 const workerOrigin = 'https://signedchange-unlock.signedchange.workers.dev';
+const split = mk({ SITE_ORIGIN: 'https://signedchange.com', OAUTH_ALLOWED_ORIGINS: workerOrigin, ENVIRONMENT: 'preview', GOOGLE_CLIENT_ID: 'preview-client', GOOGLE_CLIENT_SECRET: 'preview-secret-not-real' }, { fetchMock: f1mock.agent });
 const goodReturn = 'https://signedchange.com/app.html#account';
 const splitStart = await split.dispatchFetch(workerOrigin + '/account/oauth/google/start?return=' + encodeURIComponent(goodReturn), { redirect: 'manual', headers: { 'CF-Connecting-IP': '198.51.100.10' } });
 const splitCookie = splitStart.headers.get('Set-Cookie') || '';

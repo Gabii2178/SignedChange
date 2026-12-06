@@ -1,5 +1,40 @@
 # SignedChange V2 — Delivery ledger
 
+> **Closure correction (Phase 1 closure integrator, 6 Dec 2026, WAT).** The Phase 1 integration candidate described in this file is commit `ee8607f6f0035a32cc0d57da7c223b4846a6221e` on `Gabii2178-patch-1`. It is **pushed**, and GitHub Actions run 47600768734 passed on it. Statements below that the candidate is "uncommitted", "staged" or "not pushed" are historical. Where this banner and the body disagree, this banner and the closure reports (`docs/V2_PHASE1_SECURITY_CLOSURE_REVIEW.md`, `_AUTH_RECOVERY_CLOSURE.md`, `_RATE_LIMIT_CLOSURE.md`, `_DATA_CLOSURE.md`, `_FINAL_TEST_REPORT.md`) take precedence. No status in this file is ACCEPTED.
+
+The "Phase 1 integration" sections below were written before the push. The closure entries are at the end of this file.
+
+| Evidence axis | State at the time of this correction |
+|---|---|
+| Local tests, ee8607f | 53/53 suites, 1638 counted checks, 0 fail on Node 22.23.5 and 24.22.1 (SC Admin, `docs/V2_PHASE1_FINAL_TEST_REPORT.md`) |
+| Local tests, closure candidate | See the integrator section of `docs/V2_PHASE1_FINAL_TEST_REPORT.md` (Node 22 and 24, all six groups) |
+| GitHub Actions | ee8607f: run 47600768734 (`preview-guard` workflow; jobs `preview-guard`, `local-suites (22)`, `local-suites (24)`), conclusion success. Closure commit: **pending** |
+| Mocked OAuth | Fixture IdP and mocked Google token endpoint, local Miniflare only: tested locally |
+| Real Google | **NOT performed** |
+| Real browser | Local headless Chrome against local Miniflare only (e.g. `site/test/oauth-handoff-browser.mjs`). No real-browser run against a deployed site |
+| Preview deploy | **NOT performed** |
+| Owner acceptance | **NOT given** |
+
+Closure candidate code changes (commit SHA TBD; details in the "Integrator note" of each closure report):
+- OAuth `start` and `callback` use one origin predicate, `isOAuthOriginAllowed`, so `start` no longer accepts any `*.workers.dev` host (L3/C1). A split-origin deployment must list the Worker origin in `OAUTH_ALLOWED_ORIGINS`.
+- The SEC-30 cold auto-link is audited as `oauth-autolink` (with `passwordCleared`), and a signed-in link as `oauth-link`.
+- `ownsData` also reads the durable `used:<id>` counter and fails closed (DEF-1 / F4 / MIG-03).
+- The `/account/new` 5-per-day cap is keyed per IPv6 /64. `noteAuthFailure` uses the shared limiter (/64, no clear-all; still per isolate).
+- Verify and reset tokens are spent atomically on the existing `GIFT_LOCK` DO before use (SEC-14).
+- `eraseDoc` pages through `adoc:` (DEF-7).
+- New suite: `worker/test/phase1-closure-regressions.mjs` (29 checks; 14 fail against ee8607f).
+Owner decisions (B1, O1, D1-D9, L1) are in `docs/V2_PHASE1_OWNER_DECISIONS.md`, all **Awaiting owner**. The final inspector review, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is **pending**.
+
+There is no `site/done.js` file. "done.js" in Phase 1 documents means the Worker route `GET /account/oauth/done.js`, served from the `DONE_JS` constant in `worker/src/oauth.js` (`doneScript`). The S2-F1 client half is in `site/app.js`.
+
+Line references at the closure candidate (`worker/src/`; the body of this file keeps the references of the commit it was written against):
+- accounts.js: `audit` 81, `issueToken` 142, `register` 164, `login` 188, `readSession` 295, `verify` 323, `forgot` 341 (reset gate 350), `reset` 358, `revokeAll` 379, `legacyOk` 422, `ownsData` 438, `claim` 445-492 (`claim-would-strand` 460, `claim-oauth-only` 465).
+- oauth.js: `isOAuthOriginAllowed` 106, `validateReturnUrl` 111, `doneHtml` 148, `DONE_JS` 156, `doneScript` 157, `start` 200, `linkIdentity` 374 (SEC-30 cold branch 403-423), `callback` 440.
+- docs.js: `docsUsed` 26, `spendOnce` 35, `noteAuthFailure` 49, `auth` 52, `newAccount` 73, `grantPro` 98, `createDoc` 332, `adoc:` writes 398 and 563, `saveDraft` 516, `eraseDoc` 791, `canReadDoc` 1238, `me` 1412.
+- index.js: `DOC_LIMITS` 27, `linkToken` 194, SEC-28 guard 262, `/account/new` 268, `/account/login` 280, `/account/claim` 297, `/doc/create` 303, `/doc/draft` POST 305, `/doc/send` 306.
+
+---
+
 Prepared 1 December 2026, 03:01 WAT (Africa/Lagos, UTC+1). Owner request t304u, Phase A documentation. Prepared by SC Scout. This ledger records the state established by the read-only Phase A audit. It is not an acceptance decision.
 
 **Source of truth:** `docs/V2_PHASE_A_ENVIRONMENT_AUDIT.md` (commit `7027982c1196131f8dd21089264f326abe31e507`, SHA-256 `96dad26c47da3a1c5cc8d1e9f05635c2723a0de30719bf0a6e407f48be33adc7`). Supporting evidence: `/workspace/signedchange-reports/phase-a/` (test logs, network audit, screenshots), `docs/v2-traceability-register.md`, `docs/v2-auth-completion-report.md`, and the 30 November 2026 full status report (used only where Phase A itself relied on it).
@@ -271,7 +306,7 @@ Baseline `9a8088f` (origin HEAD confirmed, clean tree). Working tree only: not c
 
 ## 10. Phase 1 multi-agent integration (owner brief t339u, 6 Dec 2026, WAT)
 
-Base `f4f1231a2a7de947cabd158c2993507e8b65ed32` (confirmed with `git ls-remote`). Integration candidate in `/workspace/p1-integration`: **staged, uncommitted, not pushed, not deployed**. Evidence labels per t339u §7; nothing here is tested in CI, deployed, verified on the live preview or accepted. **SC Inspector stage 2: Independently reviewed (PASS WITH CONDITIONS)**, before the step-6 fixes; the step-6 fixes are not re-reviewed.
+Base `f4f1231a2a7de947cabd158c2993507e8b65ed32` (confirmed with `git ls-remote`). Integration candidate in `/workspace/p1-integration`: at that time **staged, uncommitted, not pushed, not deployed** [closure correction: now commit ee8607f, pushed; CI run 47600768734 passed]; still not deployed. Evidence labels per t339u §7; nothing here is tested in CI, deployed, verified on the live preview or accepted. **SC Inspector stage 2: Independently reviewed (PASS WITH CONDITIONS)**, before the step-6 fixes; the step-6 fixes are not re-reviewed.
 
 | Item | Bot | Status (evidence label) | Evidence | Next |
 |---|---|---|---|---|
@@ -290,3 +325,20 @@ Base `f4f1231a2a7de947cabd158c2993507e8b65ed32` (confirmed with `git ls-remote`)
 | Step 6: Inspector F2 (SEC-07 browser check) and F4 (`ownsData`) | integrator | Kept open, owners and next phase in gap register §8.1 | — | Preview verification gate; Phase 2 (D7) |
 | Step 6 test rerun, both Nodes | integrator | Tested locally | Fast Node 24.22.1: 44/44 suites, 1201 checks pass, 0 fail. Node 22.23.5: 44/44 suites, 1201 checks pass, 0 fail. Browser Node 24.22.1: 9/9 suites, 437 checks pass, 0 fail. Node 22.23.5: 9/9 suites, 437 checks pass, 0 fail | CI after push |
 | Push / deploy / Phase 2 | — | NOT STARTED (by instruction) | — | Separate owner approval |
+
+## 11. Phase 1 closure (owner prompt t350u, 6 Dec 2026, WAT)
+
+The base is `ee8607f6f0035a32cc0d57da7c223b4846a6221e`, pushed to `Gabii2178-patch-1`. GitHub Actions run 47600768734 passed on it (3 jobs: `preview-guard`, `local-suites (22)`, `local-suites (24)`). This supersedes the §10 row "Push / deploy / Phase 2: NOT STARTED": the **push** is done. Deploy and Phase 2 are still NOT STARTED. The closure commit SHA is TBD until it is pushed. Nothing below is deployed, run against real Google, or accepted by the owner.
+
+| Item | Bot | Status (evidence label) | Evidence | Next |
+|---|---|---|---|---|
+| Security closure re-review (C1-C6, P1-P5, L1-L7) | SC Scout | Inspected + Tested locally (report) | `docs/V2_PHASE1_SECURITY_CLOSURE_REVIEW.md` | Owner P1-P5 |
+| Auth / recovery closure | SC Gatekeeper | Inspected + Tested locally (report) | `docs/V2_PHASE1_AUTH_RECOVERY_CLOSURE.md` | Owner B1, O1, D1 |
+| Rate-limit closure (account DoS) | SC Messenger | Inspected + Tested locally (report) | `docs/V2_PHASE1_RATE_LIMIT_CLOSURE.md` | Owner L1 |
+| Data / migration closure (DEF-1..7) | SC Agreements | Inspected + Tested locally (report) | `docs/V2_PHASE1_DATA_CLOSURE.md` | Owner D1, D5, D7, D8, D9; S0 inventory approval |
+| Final test report at ee8607f | SC Admin | Tested locally (53/53 suites, 1638 checks, Node 22 and 24); CI run verified via the public API | `docs/V2_PHASE1_FINAL_TEST_REPORT.md` | Re-run on the closure commit |
+| Closure code fixes: L3 one origin predicate; SEC-30 audit rows; `ownsData` + `used:`; /64 new-account cap; `noteAuthFailure` on the shared limiter; SEC-14 atomic token spend; DEF-7 `eraseDoc` paging | integrator | **Implemented, Tested locally** (Node 22.23.5 and 24.22.1). Not in CI yet, not re-reviewed | `worker/test/phase1-closure-regressions.mjs` (29 checks; 14 fail against ee8607f) | CI on the closure commit; final inspector review |
+| Owner decisions B1, O1, D1-D9, L1 | integrator | Documented, **Awaiting owner** | `docs/V2_PHASE1_OWNER_DECISIONS.md` | Owner |
+| Stale-document corrections (six documents) | integrator | Integrated (documents) | closure banners at the top of each | — |
+| Final inspector review | SC Inspector | **Pending** | `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md` (not yet written) | — |
+| Deploy (preview or production), Phase 2 | — | NOT STARTED (by instruction) | — | Separate owner approval |

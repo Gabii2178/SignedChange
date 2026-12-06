@@ -1,5 +1,40 @@
 # SignedChange V2: Phase 1 consolidated implementation report (backend and security foundation)
 
+> **Closure correction (Phase 1 closure integrator, 6 Dec 2026, WAT).** The Phase 1 integration candidate described in this file is commit `ee8607f6f0035a32cc0d57da7c223b4846a6221e` on `Gabii2178-patch-1`. It is **pushed**, and GitHub Actions run 47600768734 passed on it. Statements below that the candidate is "uncommitted", "staged" or "not pushed" are historical. Where this banner and the body disagree, this banner and the closure reports (`docs/V2_PHASE1_SECURITY_CLOSURE_REVIEW.md`, `_AUTH_RECOVERY_CLOSURE.md`, `_RATE_LIMIT_CLOSURE.md`, `_DATA_CLOSURE.md`, `_FINAL_TEST_REPORT.md`) take precedence. No status in this file is ACCEPTED.
+
+This report describes the integration candidate as it was before it was pushed. The final integration commit is `ee8607f` (the "final commit SHA" requested in "Not done" below). The f4f1231 line numbers in the body are historical.
+
+| Evidence axis | State at the time of this correction |
+|---|---|
+| Local tests, ee8607f | 53/53 suites, 1638 counted checks, 0 fail on Node 22.23.5 and 24.22.1 (SC Admin, `docs/V2_PHASE1_FINAL_TEST_REPORT.md`) |
+| Local tests, closure candidate | See the integrator section of `docs/V2_PHASE1_FINAL_TEST_REPORT.md` (Node 22 and 24, all six groups) |
+| GitHub Actions | ee8607f: run 47600768734 (`preview-guard` workflow; jobs `preview-guard`, `local-suites (22)`, `local-suites (24)`), conclusion success. Closure commit: **pending** |
+| Mocked OAuth | Fixture IdP and mocked Google token endpoint, local Miniflare only: tested locally |
+| Real Google | **NOT performed** |
+| Real browser | Local headless Chrome against local Miniflare only (e.g. `site/test/oauth-handoff-browser.mjs`). No real-browser run against a deployed site |
+| Preview deploy | **NOT performed** |
+| Owner acceptance | **NOT given** |
+
+Closure candidate code changes (commit SHA TBD; details in the "Integrator note" of each closure report):
+- OAuth `start` and `callback` use one origin predicate, `isOAuthOriginAllowed`, so `start` no longer accepts any `*.workers.dev` host (L3/C1). A split-origin deployment must list the Worker origin in `OAUTH_ALLOWED_ORIGINS`.
+- The SEC-30 cold auto-link is audited as `oauth-autolink` (with `passwordCleared`), and a signed-in link as `oauth-link`.
+- `ownsData` also reads the durable `used:<id>` counter and fails closed (DEF-1 / F4 / MIG-03).
+- The `/account/new` 5-per-day cap is keyed per IPv6 /64. `noteAuthFailure` uses the shared limiter (/64, no clear-all; still per isolate).
+- Verify and reset tokens are spent atomically on the existing `GIFT_LOCK` DO before use (SEC-14).
+- `eraseDoc` pages through `adoc:` (DEF-7).
+- New suite: `worker/test/phase1-closure-regressions.mjs` (29 checks; 14 fail against ee8607f).
+Owner decisions (B1, O1, D1-D9, L1) are in `docs/V2_PHASE1_OWNER_DECISIONS.md`, all **Awaiting owner**. The final inspector review, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is **pending**.
+
+There is no `site/done.js` file. "done.js" in Phase 1 documents means the Worker route `GET /account/oauth/done.js`, served from the `DONE_JS` constant in `worker/src/oauth.js` (`doneScript`). The S2-F1 client half is in `site/app.js`.
+
+Line references at the closure candidate (`worker/src/`; the body of this file keeps the references of the commit it was written against):
+- accounts.js: `audit` 81, `issueToken` 142, `register` 164, `login` 188, `readSession` 295, `verify` 323, `forgot` 341 (reset gate 350), `reset` 358, `revokeAll` 379, `legacyOk` 422, `ownsData` 438, `claim` 445-492 (`claim-would-strand` 460, `claim-oauth-only` 465).
+- oauth.js: `isOAuthOriginAllowed` 106, `validateReturnUrl` 111, `doneHtml` 148, `DONE_JS` 156, `doneScript` 157, `start` 200, `linkIdentity` 374 (SEC-30 cold branch 403-423), `callback` 440.
+- docs.js: `docsUsed` 26, `spendOnce` 35, `noteAuthFailure` 49, `auth` 52, `newAccount` 73, `grantPro` 98, `createDoc` 332, `adoc:` writes 398 and 563, `saveDraft` 516, `eraseDoc` 791, `canReadDoc` 1238, `me` 1412.
+- index.js: `DOC_LIMITS` 27, `linkToken` 194, SEC-28 guard 262, `/account/new` 268, `/account/login` 280, `/account/claim` 297, `/doc/create` 303, `/doc/draft` POST 305, `/doc/send` 306.
+
+---
+
 Owner briefs: t338u (Phase 1 GO) and t339u (multi-agent mandate). Consolidated by Grok Bot as Phase 1 integrator, acting for the coordinator, 6 Dec 2026 (WAT, UTC+1). Governing documents: `docs/V2_MASTER_SPEC.md`, `docs/V2_PHASE0_BASELINE.md`.
 
 Evidence labels (t339u §7): **Inspected** · **Implemented** · **Tested locally** · Tested in CI · Independently reviewed · Deployed · Verified in the live preview · Accepted by the owner. In this report nothing goes beyond **Tested locally**: no CI, no Inspector stage 2, no deploy, no live-preview verification, no owner acceptance is claimed.
@@ -15,7 +50,7 @@ Evidence labels (t339u §7): **Inspected** · **Implemented** · **Tested locall
 
 ## Not done
 
-- **Not committed and not pushed.** The candidate is staged in `/workspace/p1-integration` on top of `f4f1231`. The coordinator pushes after SC Inspector stage 2.
+- **Historical: not committed and not pushed at the time of writing.** [closure correction: now commit ee8607f, pushed; CI run 47600768734 passed] The candidate was staged in `/workspace/p1-integration` on top of `f4f1231`. The coordinator pushes after SC Inspector stage 2.
 - No deploy (preview or production), no merge to main, no Cloudflare / KV / DO / D1 / DNS / route / secret change, no PayPal / payment / Gemini / email change, `MAIL_SEND_ENABLED` not set, no pricing or Lifetime change, no customer data touched, no destructive migration.
 - Owner decisions not taken (listed in one place in §17): D1-D9, login lockout trade-off, SEC-30 behaviour change.
 - Not run: CI, real-browser OAuth (SEC-07, SEC-29), real provider, hosted KV/DO behaviour, `worker/test/live.mjs` (production).
@@ -34,7 +69,7 @@ Evidence labels (t339u §7): **Inspected** · **Implemented** · **Tested locall
 
 ## 2. Final branch and exact final commit
 
-No new commit exists. Final state: **integration candidate, uncommitted**, in `/workspace/p1-integration` (detached at `f4f1231`, all changes staged). The final commit SHA will exist only after the coordinator's push; it must be recorded then.
+No new commit exists. Final state at the time of writing: **integration candidate, uncommitted** [closure correction: now commit ee8607f, pushed; CI run 47600768734 passed], in `/workspace/p1-integration` (detached at `f4f1231`, all changes staged). The final commit SHA will exist only after the coordinator's push; it must be recorded then.
 
 ## 3. Each bot's assigned task and completion status
 
@@ -46,7 +81,7 @@ No new commit exists. Final state: **integration candidate, uncommitted**, in `/
 | Minibot 4 Migration & Recovery | SC Agreements | Migration, recovery and B5 design revision 2 (MIG-01..06, invariants I1-I8, stages S0-S7, D1-D9) | Delivered; Inspected (design only). Integrated (replaced) | `docs/V2_PHASE1_MIGRATION_AND_RECOVERY_DESIGN.md` |
 | Minibot 5 Testing & Regression | SC Messenger | Independent test matrix on f4f1231 (both Nodes); gap suite; expected-failure regressions; defect reproductions | Delivered; Tested locally; integrated and registered | `worker/test/phase1-testing-gaps.mjs`, `phase1-claim-oauth-regressions.mjs`, `phase1-session-race-regressions.mjs`, `phase1-testing-defects.mjs` (all new), `scripts/test-all.mjs` |
 | Minibot 6 Independent Inspector | SC Inspector | Stage 1 review of f4f1231; Stage 2 of the integrated candidate | Stage 1 delivered (Independently reviewed: f4f1231 only). **Stage 2 PENDING** | `docs/V2_PHASE1_INSPECTOR_REPORT.md` (stage 1 copy + Stage 2 PENDING) |
-| Coordinator / integrator | Grok Bot | Integration, conflict resolution, consolidated docs, test matrix | Done to candidate; not pushed | integration edits listed in §4 and §11 |
+| Coordinator / integrator | Grok Bot | Integration, conflict resolution, consolidated docs, test matrix | Done; pushed as ee8607f (closure correction) | integration edits listed in §4 and §11 |
 
 ## 4. Actual files changed by each bot (as integrated)
 

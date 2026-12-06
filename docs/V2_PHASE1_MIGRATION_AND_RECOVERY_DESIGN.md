@@ -1,12 +1,56 @@
 # SignedChange V2: Phase 1 account migration, recovery and authenticated-creation design (revision 2)
 
+> **Closure correction (Phase 1 closure integrator, 6 Dec 2026, WAT).** The Phase 1 integration candidate described in this file is commit `ee8607f6f0035a32cc0d57da7c223b4846a6221e` on `Gabii2178-patch-1`. It is **pushed**, and GitHub Actions run 47600768734 passed on it. Statements below that the candidate is "uncommitted", "staged" or "not pushed" are historical. Where this banner and the body disagree, this banner and the closure reports (`docs/V2_PHASE1_SECURITY_CLOSURE_REVIEW.md`, `_AUTH_RECOVERY_CLOSURE.md`, `_RATE_LIMIT_CLOSURE.md`, `_DATA_CLOSURE.md`, `_FINAL_TEST_REPORT.md`) take precedence. No status in this file is ACCEPTED.
+
+Corrections from SC Agreements (`docs/V2_PHASE1_DATA_CLOSURE.md` §5), applied here:
+- The body's `file:line` references are at f4f1231. Use the list below for the closure candidate.
+- MIG-01 is no longer an open "High" lockout. Provider-only callers are refused with 409 `claim-oauth-only` and nothing is moved. The remaining problem is DEF-3: a password+provider caller loses the provider link (owner decision D1).
+- Key `auth` refuses a key whose record has `retiredInto` (SEC-27, `docs.js:52`).
+- A claim also copies `alg`/`iter` and deletes `kh` on the retired caller, and session moves use `addToSessionIndex`.
+- SEC-30 changes the recovery table. A cold OAuth sign-in clears the holder's password and revokes its sessions, so a claimed legacy account that later uses cold Google loses its password (owner decision B1/O1).
+- `readSession` refuses sessions created before `acct.sva` (SEC-26). `forgot` is mail-capped (`takeMailSlot`).
+- §5.2 claim reversal is incomplete. It must also restore the caller's `email`, its `em:` mapping and `retiredInto`, and it needs audit detail first (DEF-6).
+- §5.3: the `used:` counter check is implemented in the closure candidate (DEF-1). TTL refresh (DEF-5) is owner decision D8.
+- §8.1 rate-limit references are now in `worker/src/ratelimit.js` and `index.js:27`.
+
+| Evidence axis | State at the time of this correction |
+|---|---|
+| Local tests, ee8607f | 53/53 suites, 1638 counted checks, 0 fail on Node 22.23.5 and 24.22.1 (SC Admin, `docs/V2_PHASE1_FINAL_TEST_REPORT.md`) |
+| Local tests, closure candidate | See the integrator section of `docs/V2_PHASE1_FINAL_TEST_REPORT.md` (Node 22 and 24, all six groups) |
+| GitHub Actions | ee8607f: run 47600768734 (`preview-guard` workflow; jobs `preview-guard`, `local-suites (22)`, `local-suites (24)`), conclusion success. Closure commit: **pending** |
+| Mocked OAuth | Fixture IdP and mocked Google token endpoint, local Miniflare only: tested locally |
+| Real Google | **NOT performed** |
+| Real browser | Local headless Chrome against local Miniflare only (e.g. `site/test/oauth-handoff-browser.mjs`). No real-browser run against a deployed site |
+| Preview deploy | **NOT performed** |
+| Owner acceptance | **NOT given** |
+
+Closure candidate code changes (commit SHA TBD; details in the "Integrator note" of each closure report):
+- OAuth `start` and `callback` use one origin predicate, `isOAuthOriginAllowed`, so `start` no longer accepts any `*.workers.dev` host (L3/C1). A split-origin deployment must list the Worker origin in `OAUTH_ALLOWED_ORIGINS`.
+- The SEC-30 cold auto-link is audited as `oauth-autolink` (with `passwordCleared`), and a signed-in link as `oauth-link`.
+- `ownsData` also reads the durable `used:<id>` counter and fails closed (DEF-1 / F4 / MIG-03).
+- The `/account/new` 5-per-day cap is keyed per IPv6 /64. `noteAuthFailure` uses the shared limiter (/64, no clear-all; still per isolate).
+- Verify and reset tokens are spent atomically on the existing `GIFT_LOCK` DO before use (SEC-14).
+- `eraseDoc` pages through `adoc:` (DEF-7).
+- New suite: `worker/test/phase1-closure-regressions.mjs` (29 checks; 14 fail against ee8607f).
+Owner decisions (B1, O1, D1-D9, L1) are in `docs/V2_PHASE1_OWNER_DECISIONS.md`, all **Awaiting owner**. The final inspector review, `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`, is **pending**.
+
+There is no `site/done.js` file. "done.js" in Phase 1 documents means the Worker route `GET /account/oauth/done.js`, served from the `DONE_JS` constant in `worker/src/oauth.js` (`doneScript`). The S2-F1 client half is in `site/app.js`.
+
+Line references at the closure candidate (`worker/src/`; the body of this file keeps the references of the commit it was written against):
+- accounts.js: `audit` 81, `issueToken` 142, `register` 164, `login` 188, `readSession` 295, `verify` 323, `forgot` 341 (reset gate 350), `reset` 358, `revokeAll` 379, `legacyOk` 422, `ownsData` 438, `claim` 445-492 (`claim-would-strand` 460, `claim-oauth-only` 465).
+- oauth.js: `isOAuthOriginAllowed` 106, `validateReturnUrl` 111, `doneHtml` 148, `DONE_JS` 156, `doneScript` 157, `start` 200, `linkIdentity` 374 (SEC-30 cold branch 403-423), `callback` 440.
+- docs.js: `docsUsed` 26, `spendOnce` 35, `noteAuthFailure` 49, `auth` 52, `newAccount` 73, `grantPro` 98, `createDoc` 332, `adoc:` writes 398 and 563, `saveDraft` 516, `eraseDoc` 791, `canReadDoc` 1238, `me` 1412.
+- index.js: `DOC_LIMITS` 27, `linkToken` 194, SEC-28 guard 262, `/account/new` 268, `/account/login` 280, `/account/claim` 297, `/doc/create` 303, `/doc/draft` POST 305, `/doc/send` 306.
+
+---
+
 Owner briefs t338u (sections 2D, 2E) and t339u. **Code basis: `f4f1231` (branch `Gabii2178-patch-1`)**; every "current behaviour" claim below cites `file:line` at that commit. Revision 2 by SC Agreements (Minibot 4), 6 Dec 2026 (WAT). Replaces revision 1 shipped in f4f1231; the change list is in `minibot4-migration-report.md` §2.
 
 **Status: DESIGN ONLY. Not ACCEPTED.** No migration has been run. No code, KV, Durable Object, preview or production data was touched. One local Miniflare reproduction was run against a bundle of f4f1231 (`repro/claim-repro.mjs`, 16/16, Node 24.22.1 only). SC Inspector independent review: PENDING.
 
 Labels: **[V]** verified in code at f4f1231 · **[R]** also reproduced locally · **[U] UNVERIFIED** (not checkable from the repo, e.g. live data) · **[P]** proposal.
 
-> **Integration note (Phase 1 integrator, 6 Dec 2026, WAT; candidate in `/workspace/p1-integration`, uncommitted).**
+> **Integration note (Phase 1 integrator, 6 Dec 2026, WAT; candidate in `/workspace/p1-integration`, uncommitted at that time [closure correction: now commit ee8607f, pushed; CI run 47600768734 passed]).**
 > **MIG-01 now has the interim 409.** In the integration candidate, `POST /account/claim` from a signed-in account that has no password hash (a provider-only Google/Apple/Microsoft account) answers `409 {ok:false, error:'claim-oauth-only'}`, moves nothing and keeps the legacy `kh`, so the legacy key keeps working and invariant I7 holds for new claims (accounts.js `claim`, SC Gatekeeper). Status: **Implemented, Tested locally** (accounts.mjs check 17; phase1-claim-oauth-regressions SEC-24, Node 24.22.1 and 22.23.5). Not deployed, not independently reviewed at stage 2, not accepted.
 > Still open: **D1** (copy provider identities on claim, the recommended fix, versus keeping the refusal) and the read-only **S0 inventory** of accounts already in the MIG-01 state. Also integrated and relevant here: claim deletes `kh` on the retired record and `docs.js auth()` refuses a key whose record has `retiredInto` (SEC-27). MIG-02, MIG-03, MIG-04 and D2-D9 are unchanged. The `file:line` references below remain at f4f1231.
 
