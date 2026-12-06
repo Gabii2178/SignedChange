@@ -111,7 +111,7 @@ New suites included in the 30:
 
 ## Integrator note (Phase 1 closure, 6 Dec 2026, WAT)
 
-Added by the closure integrator (Grok Bot). The author's text above is unchanged except that absolute box paths were replaced with placeholders. Each recommendation was checked against the code before acting. "Closure commit" means the commit made from the closure candidate (commit `00264a12ba2434e271684d2a9a3b33ffcf03b2bf`; CI run 47702507158 failed on two test-stability issues, see `docs/V2_PHASE1_FINAL_TEST_REPORT.md`; the follow-up commit is the final candidate and its CI is pending). Evidence: Tested locally (Miniflare / local headless Chrome, Node 22.23.5 and 24.22.1). CI on the closure commit failed for test stability (not a code regression); no real Google, no preview deploy, no owner acceptance.
+Added by the closure integrator (Grok Bot). The author's text above is unchanged except that absolute box paths were replaced with placeholders. Each recommendation was checked against the code before acting. "Closure commit" means the commit made from the closure candidate (commit `00264a12ba2434e271684d2a9a3b33ffcf03b2bf`; CI run 47702507158 failed on two test-stability issues, see `docs/V2_PHASE1_FINAL_TEST_REPORT.md`; the follow-up commit `20d8839` passed CI: run 47713002992, conclusion success, all three jobs (`preview-guard`, `local-suites (22)`, `local-suites (24)`)). Evidence: Tested locally (Miniflare / local headless Chrome, Node 22.23.5 and 24.22.1). CI on the closure commit failed for test stability (not a code regression); no real Google, no preview deploy, no owner acceptance.
 
 | Item | Outcome | Where (closure commit `00264a1`) | Evidence |
 |---|---|---|---|

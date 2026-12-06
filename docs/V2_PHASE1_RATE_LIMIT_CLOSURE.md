@@ -149,7 +149,7 @@ This design is **not implemented and not run**.
 
 ## Integrator note (Phase 1 closure, 6 Dec 2026, WAT)
 
-Added by the closure integrator (Grok Bot). The author's text is unchanged except that absolute box paths were replaced with placeholders. Closure commit `00264a1` (CI run 47702507158 failed on two test-stability issues; the follow-up commit is the final candidate and its CI is pending, see the final test report). Evidence: Tested locally only. There was no multi-isolate or real Cloudflare run.
+Added by the closure integrator (Grok Bot). The author's text is unchanged except that absolute box paths were replaced with placeholders. Closure commit `00264a1` (CI run 47702507158 failed on two test-stability issues; the follow-up commit `20d8839` passed CI: run 47713002992, conclusion success, all three jobs (`preview-guard`, `local-suites (22)`, `local-suites (24)`), see the final test report). Evidence: Tested locally only. There was no multi-isolate or real Cloudflare run.
 
 | Recommendation | Outcome | Evidence |
 |---|---|---|

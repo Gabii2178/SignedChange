@@ -294,7 +294,7 @@ Suite files are in `worker/test/` unless a path is given. IDs are the labels pri
 | Live Google OAuth, real PayPal, real email, Cloudflare Access | NOT STARTED (no live test exists) | section 8 |
 | Deployed preview verification | NOT STARTED | section 8 |
 | Ops Console real-browser check | NOT STARTED in the runner (manual script not run) | section 8 |
-| Final-commit re-run | IN PROGRESS: pending; re-run `scripts/test-all.mjs` on both Node versions on the final commit | |
+| Final-commit re-run | Done on `20d8839` (the follow-up commit): Node 22 and Node 24, 54/54 suites, 1668 checks, 0 fail (see "CI follow-up"); CI run 47713002992 success | |
 
 Nothing is marked ACCEPTED; acceptance needs the owner.
 
@@ -322,7 +322,7 @@ Compared with SC Admin's baseline (53 suites, 1638 checks), there is one new sui
 
 **Status by evidence axis (closure candidate):**
 - Local tests: passed, as in the table above.
-- GitHub Actions on the closure commit `00264a1`: run 47702507158 **FAILED** (two test-stability failures, see "CI follow-up" below). CI on the follow-up commit (the final candidate, which adds the stability fix): **pending**.
+- GitHub Actions on the closure commit `00264a1`: run 47702507158 **FAILED** (two test-stability failures, see "CI follow-up" below). GitHub Actions on the follow-up commit `20d8839` (adds the stability fix): run 47713002992 **success**, all three jobs (see "CI follow-up").
 - Mocked OAuth: the fixture IdP and the mocked Google token endpoint passed locally.
 - Real Google: **not performed**.
 - Real browser: local headless Chrome only (including `oauth-handoff-browser`, 8 checks).
@@ -377,6 +377,6 @@ The total is one check higher than the closure-candidate table above (1667) beca
 - A first browser run was invalidated by a port collision (`EADDRINUSE` on 8765, taken by another process on the shared box; 0 assertion failures). It was re-run.
 - On Node 24, the re-run passed 7 suites, then `m4-browser` ended with exit 1 after 37 passing checks and `fail=0`: an `ECONNRESET` from Miniflare's `dispatchFetch`. The box had little free memory, and the next suite took 454 s instead of the usual 84 s. I treat this as box contention, not a code failure, but I did not find a root cause beyond that. `m4-browser` and `m4-browser-shared-ip` were then re-run alone on Node 24 and passed (157 checks each, 82 s and 83 s). The Node 24 browser figure above combines those two runs; it is not one uninterrupted run. All logs, including the failed one, are kept.
 
-**CI on the follow-up commit (the final candidate): pending.** Its run id, jobs and result are not known at the time of writing, and will be recorded by whoever pushes it. Until that run is green, no CI claim is made for the final candidate.
+**CI on the follow-up commit `20d8839`: SUCCESS.** Run 47713002992 (https://github.com/Gabii2178/SignedChange/actions/runs/47713002992), workflow `preview-guard`, `head_sha` `20d8839f191068f59fd9e11e9ead5b4a2c9b7aee`, event `push`, attempt 1, completed with conclusion success (started 23:55 WAT on 6 Dec 2026, finished 00:02 WAT on 7 Dec 2026). All three jobs succeeded: `preview-guard`, `local-suites (22)`, `local-suites (24)` (fast and browser steps). The final Inspector delta review of `20d8839` read the same run independently. This records the result on `20d8839` only. A later docs-only commit (this edit) is not itself covered by that run; its own run is recorded outside these documents.
 
-**Evidence axes after the follow-up:** local tests passed (above); GitHub Actions on `ee8607f` success, on `00264a1` FAILED (flakes, above), on the follow-up commit pending; mocked OAuth passed locally; real Google not performed; real browser local headless Chrome only; preview deploy not performed; owner acceptance not given.
+**Evidence axes after the follow-up:** local tests passed (above); GitHub Actions on `ee8607f` success, on `00264a1` FAILED (flakes, above), on the follow-up commit `20d8839` success (run 47713002992); mocked OAuth passed locally; real Google not performed; real browser local headless Chrome only; preview deploy not performed; owner acceptance not given.

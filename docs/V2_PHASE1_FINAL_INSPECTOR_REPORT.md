@@ -145,3 +145,60 @@ No document claims ACCEPTED, Deployed, Verified in the live preview, or producti
 - The follow-up delta and final candidate SHA are **pending** and need a short re-check (diff, CI result, the two test hardenings).
 
 Status of this review: **Inspected (SOURCE), Tested locally (both Nodes, fast + browser), CI read-only (failed run). Not Tested in CI (green). Not Deployed. Not Verified in the live preview. Not Accepted by the owner.**
+
+---
+
+# Final candidate 20d8839 delta review
+
+Added Monday 7 December 2026, about 00:03 WAT (Africa/Lagos, UTC+1). Same role and rules. Covers `20d8839f191068f59fd9e11e9ead5b4a2c9b7aee`, a fast-forward of `00264a1` (16 files, +324 / −61). Worktree `<box-scratch>/inspector` moved to this SHA. Evidence: **LOCAL** (this worktree) and **CI (read-only)**. Still not LIVE. Nothing is ACCEPTED. No production readiness is claimed.
+
+## Verdict for 20d8839: PASS WITH CONDITIONS
+
+The earlier conditions that were about CI and the two test flakes are now closed. The remaining conditions are unchanged: owner decisions B1 and O1, the L3 `OAUTH_ALLOWED_ORIGINS` production-config requirement (FI-3), F2 / S2-F3 not verified in a real browser on a guarded preview, and the Info/Low F4 residual (unsent drafts, D7 claim race). No Critical or High finding. No product-code change in this delta.
+
+## Delta scope (SOURCE)
+
+`git diff --stat 00264a1..20d8839` is only docs and two test files: `worker/test/phase1-security.mjs`, `site/test/fr-render.mjs`, and 14 markdown files (including a new `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`). **No change** in `worker/src/`, non-test `site/` files, wrangler configs, or package manifests.
+
+## Tests were not weakened (SOURCE + LOCAL)
+
+- **SEC-05.** The equal-body check is unchanged. A new primary check bundles `worker/src/accounts.js` and spies on `crypto.subtle.deriveBits` for PBKDF2: unknown-email and known-wrong-password must make the same non-zero number of calls, and both must be 401. That is a real equal-work assertion (locally: 1 vs 1 on every rerun). The wall-clock check is still `unknown >= 0.5 × known`; the threshold was not loosened. It is now a median of 7 interleaved samples after a warm-up, which is stricter methodology. The spy is unit-level on `login()`; the timing check still goes through the Worker.
+- **fr-render.** Fixed sleeps are replaced by polling: 15 s for `document.readyState === 'complete' && typeof scSetLang === 'function'`, then 5 s for `lang === 'fr'` and the French needle (and the width loop polls for the French `h1`). The pass condition is unchanged: `lang` and `sc_lang` must be `fr`, the body must contain the French needle, and the heading must match `/Quand un accord/`. On timeout the last observed state is still failed.
+
+**LOCAL reruns on 20d8839:**
+
+| Run | Node 24.22.1 | Node 22.23.5 |
+|---|---|---|
+| Fast groups | **45/45 suites, 1231 pass, 0 fail** (`phase1-security` 42; `fr-render` 1) | **45/45 suites, 1231 pass, 0 fail** |
+| SEC-05 suite, 3 extra runs | 3/3 PASS; spy 1 vs 1; medians 17–18 ms vs 20 ms | 3/3 PASS; spy 1 vs 1; medians 17–18 ms vs 20–21 ms |
+| fr-render, 3 extra runs | 3/3 PASS | 3/3 PASS |
+
+1231 + the unchanged 437 browser checks = 1668, matching the integrator's follow-up table. I did not rerun the full browser group on 20d8839 (no browser test changed). Logs: `<box-path>*`.
+
+## Committed Inspector report vs this file (SOURCE)
+
+`docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md` at 20d8839 is the 00264a1 report with only box paths redacted (`<box-scratch>/inspector` → `<box-scratch>/inspector`, Node 22 path → `<node22>/bin/node`, log dir → `<box-path>`). **Verdict, conditions, findings and numbers are unchanged.** It does not yet contain this 20d8839 section.
+
+## Stale-doc corrections (SOURCE)
+
+The claimed fixes are accurate and do not change the verdict:
+
+- Integrator-response rows for S2-F4 and `isCallbackOriginAllowed` are marked **superseded at 00264a1**, with a header note that those names and line numbers refer to ee8607f and earlier.
+- Gap register ~414 now records Stage 1, Stage 2 and the 00264a1 final review (PASS WITH CONDITIONS). ~491 records GAP-SEC29-WORKERS-DEV as Implemented / Tested locally, with the config residual. New §9.4 lists FI-1..FI-6 and records run 47702507158 as FAILED.
+- Implementation report no longer says Stage 2 PENDING.
+- Final test report records 47702507158 FAILED and describes the two flakes correctly.
+
+**Leftover (not a new contradiction, but still awkward):** gap register ~505 still names MIG-03 / F4 and GAP-SEC29-WORKERS-DEV in an "Open until fixed" sentence, with a parenthetical that the closure status is in §9.1. §9.4 and the final test report still say CI on the follow-up commit is **pending**, which was true when 20d8839 was written. Those lines should now be updated to record run 47713002992 as success. That is a doc follow-up, not a defect in the code.
+
+## CI run 47713002992 (CI, read-only)
+
+https://github.com/Gabii2178/SignedChange/actions/runs/47713002992
+
+- `head_sha` **20d8839f191068f59fd9e11e9ead5b4a2c9b7aee** (exact).
+- Workflow `preview-guard`, run_number 13, event `push`, attempt 1.
+- **status: completed; conclusion: success** (started 23:55:12 WAT / 22:55:12 UTC on 6 Dec 2026; finished 00:02:07 WAT / 23:02:07 UTC on 7 Dec 2026).
+- All three jobs succeeded: `preview-guard`; `local-suites (22)` (fast step 7 and browser step 8); `local-suites (24)` (same).
+
+The previous CI condition is therefore closed for this SHA: 20d8839 is **Tested in CI**. Still not Deployed, not Verified in the live preview, and not Accepted by the owner.
+
+Status of this delta review: **Inspected (SOURCE), Tested locally (fast groups, both Nodes, plus SEC-05 and fr-render reruns), Tested in CI (run 47713002992, success). Not Deployed. Not Verified in the live preview. Not Accepted by the owner.**

@@ -8,7 +8,7 @@ The Phase 1 integration section below was written before the push. Gaps added at
 |---|---|
 | Local tests, ee8607f | 53/53 suites, 1638 counted checks, 0 fail on Node 22.23.5 and 24.22.1 (SC Admin, `docs/V2_PHASE1_FINAL_TEST_REPORT.md`) |
 | Local tests, closure candidate and CI-stability follow-up | 54/54 suites on Node 22.23.5 and 24.22.1 (1667 counted checks at the closure candidate; 1668 after the follow-up, +1 deterministic SEC-05 check). See the integrator section and the "CI follow-up" section of `docs/V2_PHASE1_FINAL_TEST_REPORT.md` |
-| GitHub Actions | ee8607f: run 47600768734 (`preview-guard` workflow; jobs `preview-guard`, `local-suites (22)`, `local-suites (24)`), conclusion success. Closure commit `00264a12ba2434e271684d2a9a3b33ffcf03b2bf`: run 47702507158 (`preview-guard` workflow) **FAILED**: `preview-guard` job ok; `local-suites (22)` failed `phase1-security` SEC-05 (timing); `local-suites (24)` failed `fr-render` (fixed-sleep race). Both were test-stability failures, not code regressions (see `docs/V2_PHASE1_FINAL_TEST_REPORT.md`, "CI follow-up"). The follow-up commit "Phase 1 closure: CI stability fix and SHA references" is the **final candidate**; its CI run is recorded in the final report and is **pending** here |
+| GitHub Actions | ee8607f: run 47600768734 (`preview-guard` workflow; jobs `preview-guard`, `local-suites (22)`, `local-suites (24)`), conclusion success. Closure commit `00264a12ba2434e271684d2a9a3b33ffcf03b2bf`: run 47702507158 (`preview-guard` workflow) **FAILED**: `preview-guard` job ok; `local-suites (22)` failed `phase1-security` SEC-05 (timing); `local-suites (24)` failed `fr-render` (fixed-sleep race). Both were test-stability failures, not code regressions (see `docs/V2_PHASE1_FINAL_TEST_REPORT.md`, "CI follow-up"). The follow-up commit `20d8839` ("Phase 1 closure: CI stability fix, inspector report, doc corrections") passed CI: run 47713002992, conclusion success, all three jobs (`preview-guard`, `local-suites (22)`, `local-suites (24)`). A later docs-only commit records that result; its own CI run is not recorded in these documents |
 | Mocked OAuth | Fixture IdP and mocked Google token endpoint, local Miniflare only: tested locally |
 | Real Google | **NOT performed** |
 | Real browser | Local headless Chrome against local Miniflare only (e.g. `site/test/oauth-handoff-browser.mjs`). No real-browser run against a deployed site |
@@ -502,7 +502,9 @@ Source: integration candidate in `/workspace/p1-integration` (base `f4f1231`, st
 
 ### 8.3 Unresolved security risks after integration (explicit)
 
-Open until fixed and accepted (statuses at the step-6 position; closure changes for MIG-03 / F4 and GAP-SEC29-WORKERS-DEV are in §9.1): GAP-REC-OAUTH-1, GAP-SEC07-BROWSER, MIG-03 / F4, GAP-SEC29-WORKERS-DEV, SEC-09, SEC-10, SEC-11 (per-IP parts), SEC-13, SEC-14, SEC-15, SEC-22, SEC-23, SEC-31, MIG-02, MIG-03, MIG-04, ADM-M4, ADM-L2..L5, the residual windows of SEC-25/SEC-26, and the unverified real-browser behaviour of SEC-07 and SEC-29.
+Open until fixed and accepted (the step-6 list, corrected at closure): GAP-REC-OAUTH-1, GAP-SEC07-BROWSER, SEC-09, SEC-10, SEC-11 (per-IP parts), SEC-13, SEC-14 (residual: the OAuth state row), SEC-15, SEC-22, SEC-23, SEC-31, MIG-02, MIG-04, ADM-M4, ADM-L2..L5, the residual windows of SEC-25/SEC-26, and the unverified real-browser behaviour of SEC-07 and SEC-29.
+
+Superseded at closure and removed from that list: GAP-SEC29-WORKERS-DEV (Implemented, Tested locally; only the configuration dependency GAP-SPLIT-ORIGIN-CONFIG remains) and MIG-03 / F4 (largely resolved by `ownsData` plus the durable `used:` counter; the residual is never-sent drafts whose `adoc:` row expired, plus the D7 claim race tracked as GAP-CLAIM-RACE). See §9.1. None of these is accepted by the owner.
 
 ### 8.4 Step 6: Inspector stage 2 (PASS WITH CONDITIONS, all Low) and integrator response
 
@@ -510,13 +512,13 @@ Label for the Inspector: **Independently reviewed (PASS WITH CONDITIONS)**. The 
 
 ## 9. Phase 1 closure (6 Dec 2026, WAT)
 
-Base `ee8607f`, pushed; CI run 47600768734 passed. Closure commit `00264a1` (CI run 47702507158 failed on two test-stability issues, see `docs/V2_PHASE1_FINAL_TEST_REPORT.md`; follow-up commit is the final candidate, CI pending). **Tested locally** means Miniflare or local headless Chrome, Node 22.23.5 and 24.22.1. Nothing here is deployed, tested against real Google or hosted KV, or accepted by the owner. No existing ID is dropped or downgraded.
+Base `ee8607f`, pushed; CI run 47600768734 passed. Closure commit `00264a1` (CI run 47702507158 failed on two test-stability issues, see `docs/V2_PHASE1_FINAL_TEST_REPORT.md`; follow-up commit `20d8839` passed CI: run 47713002992, conclusion success, all three jobs (`preview-guard`, `local-suites (22)`, `local-suites (24)`)). **Tested locally** means Miniflare or local headless Chrome, Node 22.23.5 and 24.22.1. Nothing here is deployed, tested against real Google or hosted KV, or accepted by the owner. No existing ID is dropped or downgraded.
 
 ### 9.1 Status changes
 
 | ID | Before | Closure candidate | Evidence |
 |---|---|---|---|
-| MIG-03 / Inspector F4 / S2-F4 / DEF-1 (`ownsData` trusts `adoc:`) | OPEN | **Implemented, Tested locally.** The durable `used:` counter is also read, and the check fails closed. Residual: never-sent drafts are not counted by `used:`. Still OPEN until CI runs and the change is accepted | phase1-closure-regressions OWN |
+| MIG-03 / Inspector F4 / S2-F4 / DEF-1 (`ownsData` trusts `adoc:`) | OPEN | **Implemented, Tested locally.** The durable `used:` counter is also read, and the check fails closed. Residual: never-sent drafts are not counted by `used:`. CI on the closure follow-up `20d8839` passed (run 47713002992); the residual stays OPEN until the owner decides D7 and accepts it | phase1-closure-regressions OWN |
 | GAP-SEC29-WORKERS-DEV | OPEN, accepted for now | **Implemented, Tested locally.** `start` no longer accepts any `*.workers.dev` host; it shares `isOAuthOriginAllowed` with `callback` | closure-regressions L3 |
 | SEC-14 (single-use tokens) | OPEN | **Implemented, Tested locally** for verify and reset (atomic DO spend, fail closed). The OAuth state row still uses KV delete-then-validate. Hosted KV not tested | closure-regressions TOK |
 | SEC-11 (per-isolate limits) | IMPLEMENTED (partial) | Partial. The `/account/new` cap is per /64 (DO). `noteAuthFailure` is /64 with no clear-all, but **still per isolate** | closure-regressions NEW, NAF |
@@ -551,11 +553,11 @@ The final Inspector review (`docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`) is PASS 
 
 | ID | Severity | Status after the follow-up commit |
 |---|---|---|
-| FI-1 (SEC-05 timing flake) | Low (test quality) | Implemented, Tested locally: warm-up, 7 samples, medians, plus a deterministic check that the unknown-email path calls PBKDF2 as often as the known-email path. CI on the follow-up commit pending |
-| FI-2 (`fr-render` fixed sleeps) | Low (test quality) | Implemented, Tested locally: polls until the language is `fr`, with a timeout. CI on the follow-up commit pending |
+| FI-1 (SEC-05 timing flake) | Low (test quality) | Implemented, Tested locally: warm-up, 7 samples, medians, plus a deterministic check that the unknown-email path calls PBKDF2 as often as the known-email path. CI on `20d8839`: run 47713002992 success |
+| FI-2 (`fr-render` fixed sleeps) | Low (test quality) | Implemented, Tested locally: polls until the language is `fr`, with a timeout. CI on `20d8839`: run 47713002992 success |
 | FI-3 (split-origin needs `OAUTH_ALLOWED_ORIGINS`) | Low (deploy config) | OPEN: same as GAP-SPLIT-ORIGIN-CONFIG, owner configuration |
 | FI-4 (cold Google link, no first-password path; B1 + O1) | Low (owner decision) | OPEN: owner decision, not changed |
 | FI-5 (F4 residual: unsent draft with expired `adoc:`; D7 race) | Info | OPEN, documented |
 | FI-6 (stale docs) | Info | Corrected in the follow-up commit (this register §9, the Inspector stage report table, the implementation report) |
 
-CI: run 47702507158 on `00264a1` FAILED (the SEC-05 and `fr-render` test flakes above; `preview-guard` job passed). The follow-up commit's CI is pending.
+CI: run 47702507158 on `00264a1` FAILED (the SEC-05 and `fr-render` test flakes above; `preview-guard` job passed). The follow-up commit `20d8839` passed CI: run 47713002992 (https://github.com/Gabii2178/SignedChange/actions/runs/47713002992), conclusion success, all three jobs (`preview-guard`, `local-suites (22)`, `local-suites (24)`). The final Inspector delta review of `20d8839` is PASS WITH CONDITIONS (see the appended section of `docs/V2_PHASE1_FINAL_INSPECTOR_REPORT.md`). A later docs-only commit records this; it is not covered by that run.
