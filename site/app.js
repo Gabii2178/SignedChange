@@ -1,7 +1,7 @@
 function toast(t,ms){let e=document.getElementById('sctoast');if(!e){e=document.createElement('div');e.id='sctoast';e.className='toast';e.setAttribute('role','status');document.body.appendChild(e)}e.textContent=t;e.hidden=false;clearTimeout(e._t);e._t=setTimeout(()=>{e.hidden=true},ms||5000)}
 'use strict';
 (function(){
-const $=i=>document.getElementById(i),API='https://signedchange-unlock.signedchange.workers.dev',SITE='https://signedchange-app.surge.sh';
+const $=i=>document.getElementById(i),API='https://signedchange-unlock.signedchange.workers.dev',SITE=location.origin;
 const AK='sc_acct',TK='sc_pro_token',LK='sc_links',DK='sc_draft',UK='sc_tpls',SEEN='sc_seen';
 const msg=t=>{$('msg').textContent=t};
 const TZ=(()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(e){return''}})();
@@ -96,8 +96,8 @@ const links=()=>{try{return JSON.parse(localStorage.getItem(LK))||{}}catch(e){re
 const seen=()=>{try{return JSON.parse(localStorage.getItem(SEEN))||{}}catch(e){return{}}};
 async function refresh(){if(!acct){$('count').textContent='Your first 3 documents are free.';hist([]);return}
  const j=await api('/account/me');if(j._s===401){localStorage.removeItem(AK);acct=null;return refresh()}if(!j.ok)return;state=j;
- $('count').textContent=j.pro?(j.pro.plan==='monthly'?`Pro Monthly: unlimited${j.pro.status==='cancelled'?' until '+j.pro.until.slice(0,10):''}.`:'Pro: unlimited documents.'):`Free documents left: ${j.freeLeft} of 3.`;
- $('plans').hidden=!!j.pro;$('isPro').hidden=!j.pro;document.querySelectorAll('.probadge').forEach(b=>{if(b.closest('#isPro'))return;b.hidden=!j.pro;b.title=j.pro?(j.pro.plan==='monthly'?'Pro Monthly':j.pro.plan==='lifetime'?'Pro Lifetime':'Pro'):''});$('akey').value=acct.id+'.'+acct.key;
+ $('count').textContent=j.pro?(j.pro.plan==='monthly'||j.pro.plan==='yearly'?`Pro ${j.pro.plan==='yearly'?'Yearly':'Monthly'}: unlimited${j.pro.status==='cancelled'?' until '+j.pro.until.slice(0,10):''}.`:'Pro: unlimited documents.'):`Free documents left: ${j.freeLeft} of 3.`;
+ $('plans').hidden=!!j.pro;$('isPro').hidden=!j.pro;document.querySelectorAll('.probadge').forEach(b=>{if(b.closest('#isPro'))return;b.hidden=!j.pro;b.title=j.pro?(j.pro.plan==='monthly'?'Pro Monthly':j.pro.plan==='yearly'?'Pro Yearly':j.pro.plan==='lifetime'?'Pro Lifetime':'Pro'):''});$('akey').value=acct.id+'.'+acct.key;
  // in-app notices for status changes since last visit
  const sn=seen(),ch=j.docs.filter(d=>sn[d.id]&&sn[d.id]!==d.status&&(d.status==='signed'||d.status==='declined'));
  if(ch.length)toast(ch.map(d=>(d.status==='signed'?'✅ Signed: ':'✋ Changes requested: ')+d.title+' – '+d.client).join(' · '),9000);
@@ -156,40 +156,35 @@ $('gen').addEventListener('click',async()=>{msg('');clearErr();const mode=modeSe
    if(j.signUrl){const l=links();l[j.id]=j.signUrl;localStorage.setItem(LK,JSON.stringify(l));await refresh();showShare(j.signUrl,f.client,j.id)}else{$('share').hidden=true;await dl(j.id);await refresh()}}}
  catch(e){msg(e.message||'Network error, please try again.')}
  g.disabled=false;g.textContent=mode==='inperson'?'Create signed PDF':'Create & get signing link'});
-// ---- payments (PayPal hosted checkout; card data never touches this site) ----
-function pay(kind){if(!acct)return;const fm=document.createElement('form');fm.method='post';fm.action='https://www.paypal.com/cgi-bin/webscr';fm.target='_top';
+// ---- payments: Pro Monthly ($5) and Pro Yearly ($49) via PayPal (card data never touches this site) ----
+// PayPal plan ids come from the PayPal dashboard. While an id is still a placeholder, that plan uses the plain PayPal button instead.
+const PLANS={sub:{id:'REPLACE_WITH_MONTHLY_PLAN_ID',box:'ppSub',btn:'paySub',name:'Pro Monthly',value:5,a3:'5.00',t3:'M'},
+ year:{id:'REPLACE_WITH_YEARLY_PLAN_ID',box:'ppYear',btn:'payYear',name:'Pro Yearly',value:49,a3:'49.00',t3:'Y'}};
+const planReady=k=>!/^REPLACE/.test(PLANS[k].id);
+function pay(kind){if(!acct)return;const P=PLANS[kind],fm=document.createElement('form');fm.method='post';fm.action='https://www.paypal.com/cgi-bin/webscr';fm.target='_top';
  const base={business:'termschange@gmail.com',currency_code:'USD',no_shipping:'1',no_note:'1',custom:acct.id,notify_url:API+'/ipn',return:SITE+'/app.html?paid=1',cancel_return:SITE+'/app.html#buy',rm:'1',cbt:'Return to SignedChange'};
- const v=kind==='sub'?{cmd:'_xclick-subscriptions',item_name:'SignedChange Pro Monthly',a3:'9.00',p3:'1',t3:'M',src:'1',sra:'1'}:{cmd:'_xclick',item_name:'SignedChange Pro Lifetime',amount:'49.00'};
+ const v={cmd:'_xclick-subscriptions',item_name:'SignedChange '+P.name,a3:P.a3,p3:'1',t3:P.t3,src:'1',sra:'1'};
  Object.entries({...base,...v}).forEach(([k,val])=>{const i=document.createElement('input');i.type='hidden';i.name=k;i.value=val;fm.appendChild(i)});document.body.appendChild(fm);fm.submit()}
-['paySub','payLife'].forEach(id=>$(id).addEventListener('click',async()=>{const p=$('pmsg');try{p.innerHTML='<span class="spin" aria-hidden="true"></span> Redirecting to secure PayPal checkout…';await ensure();const kind=id==='paySub'?'sub':'life';if(window.scTrack)scTrack('begin_checkout',{currency:'USD',value:kind==='sub'?9:49,item_name:kind==='sub'?'Pro Monthly':'Pro Lifetime'});pay(kind)}catch(e){p.textContent=e.message}}));
+Object.keys(PLANS).forEach(k=>{const b=$(PLANS[k].btn);if(b)b.addEventListener('click',async()=>{const p=$('pmsg');try{p.innerHTML='<span class="spin" aria-hidden="true"></span> Redirecting to secure PayPal checkout…';await ensure();if(window.scTrack)scTrack('begin_checkout',{currency:'USD',value:PLANS[k].value,item_name:PLANS[k].name});pay(k)}catch(e){p.textContent=e.message}})});
 const rmsg=t=>{$('rmsg').textContent=t};
-// ---- Pro Monthly via PayPal Smart Subscribe (PayPal or Debit/Credit Card; card data stays in PayPal's frames) ----
-const PP_CLIENT='BAAi-lz10cQgfYEl5iTOYjSX4nNOxG3GhSGsyIfH93vIW66lG7hCQ-GO3jqb1FY5XWKnIHbcfAMkqKy868',PP_PLAN='P-74K152053K411091TNLU5UCQ',SK='sc_sub';
-async function claimSub(id,tries){const p=$('pmsg');for(let i=0;i<tries;i++){const j=await api('/account/paypal-sub',{method:'POST',body:JSON.stringify({subscriptionID:id})});
- if(j.ok){await refresh();p.textContent='Pro Monthly unlocked. Thank you!';if(window.scTrack)scTrack('purchase',{currency:'USD',value:9,transaction_id:id});return true}
+// ---- Smart Subscribe buttons (PayPal or Debit/Credit Card; card data stays in PayPal's frames) ----
+const PP_CLIENT='BAAi-lz10cQgfYEl5iTOYjSX4nNOxG3GhSGsyIfH93vIW66lG7hCQ-GO3jqb1FY5XWKnIHbcfAMkqKy868',SK='sc_sub';
+async function claimSub(id,tries,value){const p=$('pmsg');for(let i=0;i<tries;i++){const j=await api('/account/paypal-sub',{method:'POST',body:JSON.stringify({subscriptionID:id})});
+ if(j.ok){await refresh();p.textContent='Pro unlocked. Thank you!';if(window.scTrack)scTrack('purchase',{currency:'USD',value:value||5,transaction_id:id});return true}
  if(!(j.pending||j._s===502||j._s===503||j._s===429)||i===tries-1){p.textContent=(j.error||'Could not confirm the subscription.')+' Your subscription ID: '+id+' (email it to termschange@gmail.com if Pro is not unlocked).';return false}
  p.textContent='Confirming your subscription with PayPal…';await new Promise(r=>setTimeout(r,5000))}return false}
-function loadSmartSub(){const box=$('ppSub');if(!box)return;const fail=()=>{box.textContent='';$('paySub').hidden=false};
+function loadSmartSub(){const kinds=Object.keys(PLANS).filter(k=>$(PLANS[k].box));if(!kinds.length)return;
+ const plain=k=>{$(PLANS[k].box).textContent='';$(PLANS[k].btn).hidden=false};
+ kinds.filter(k=>!planReady(k)).forEach(plain);const live=kinds.filter(planReady);if(!live.length)return;
  const s=document.createElement('script');s.src='https://www.paypal.com/sdk/js?client-id='+PP_CLIENT+'&vault=true&intent=subscription';s.dataset.sdkIntegrationSource='button-factory';
- s.onerror=fail;s.onload=()=>{try{box.textContent='';window.paypal.Buttons({style:{shape:'rect',color:'gold',layout:'vertical',label:'subscribe'},
-  createSubscription:async(data,actions)=>{await ensure();if(window.scTrack)scTrack('begin_checkout',{currency:'USD',value:9,item_name:'Pro Monthly'});return actions.subscription.create({plan_id:PP_PLAN,custom_id:acct.id})},
-  onApprove:async(data)=>{try{localStorage.setItem(SK,data.subscriptionID)}catch(e){}$('pmsg').textContent='Confirming your subscription with PayPal…';await claimSub(data.subscriptionID,8)},
-  onError:()=>{$('pmsg').textContent='PayPal could not start the checkout. Please try again, or use the button below.';$('paySub').hidden=false}
- }).render('#ppSub').catch(fail)}catch(e){fail()}};document.head.appendChild(s)}
+ s.onerror=()=>live.forEach(plain);
+ s.onload=()=>{live.forEach(k=>{const P=PLANS[k];try{$(P.box).textContent='';window.paypal.Buttons({style:{shape:'rect',color:'gold',layout:'vertical',label:'subscribe'},
+  createSubscription:async(data,actions)=>{await ensure();if(window.scTrack)scTrack('begin_checkout',{currency:'USD',value:P.value,item_name:P.name});return actions.subscription.create({plan_id:P.id,custom_id:acct.id})},
+  onApprove:async(data)=>{try{localStorage.setItem(SK,data.subscriptionID)}catch(e){}$('pmsg').textContent='Confirming your subscription with PayPal…';await claimSub(data.subscriptionID,8,P.value)},
+  onError:()=>{$('pmsg').textContent='PayPal could not start the checkout. Please try again, or use the button below.';$(P.btn).hidden=false}
+ }).render('#'+P.box).catch(()=>plain(k))}catch(e){plain(k)}})};document.head.appendChild(s)}
 loadSmartSub();
-// ---- Pro Lifetime via PayPal Smart Buttons (one-time $49; order created & captured on our server) ----
-function loadSmartLife(){const box=$('ppLife');if(!box)return;const fail=()=>{box.textContent='';$('payLife').hidden=false};
- const s=document.createElement('script');s.src='https://www.paypal.com/sdk/js?client-id='+PP_CLIENT+'&intent=capture&currency=USD';s.dataset.namespace='paypalLife';
- s.onerror=fail;s.onload=()=>{try{box.textContent='';window.paypalLife.Buttons({style:{shape:'rect',color:'gold',layout:'vertical',label:'pay'},
-  createOrder:async()=>{await ensure();if(window.scTrack)scTrack('begin_checkout',{currency:'USD',value:49,item_name:'Pro Lifetime'});const j=await api('/account/paypal-order',{method:'POST',body:'{}'});if(!j.ok)throw new Error(j.error||'Could not start checkout.');return j.id},
-  onApprove:async(data)=>{const p=$('pmsg');p.innerHTML='<span class="spin" aria-hidden="true"></span> Confirming your payment with PayPal…';
-   for(let i=0;i<4;i++){const j=await api('/account/paypal-capture',{method:'POST',body:JSON.stringify({orderID:data.orderID})});
-    if(j.ok){await refresh();p.textContent='Pro Lifetime unlocked. Thank you!';if(window.scTrack)scTrack('purchase',{currency:'USD',value:49,transaction_id:data.orderID});return}
-    if(!(j._s===502||j._s===503||j._s===429)||i===3){p.textContent=(j.error||'Could not confirm the payment.')+' Order ID: '+data.orderID+' (email it to termschange@gmail.com if Pro is not unlocked).';return}
-    await new Promise(r=>setTimeout(r,4000))}},
-  onError:()=>{$('pmsg').textContent='PayPal could not start the checkout. Please try again, or use the button below.';$('payLife').hidden=false}
- }).render('#ppLife').catch(fail)}catch(e){fail()}};document.head.appendChild(s)}
-loadSmartLife();
+// Pro Lifetime is no longer sold. People who bought it earlier keep Pro through "Restore Pro" (below) or their account key.
 
 async function link(token){const j=await api('/account/link',{method:'POST',body:JSON.stringify({token})});if(j.ok){localStorage.setItem(TK,token);await refresh();return true}rmsg(j.error||'Could not unlock.');return false}
 $('restore').addEventListener('click',async()=>{const tx=$('rtx').value.trim().replace(/[^A-Za-z0-9]/g,''),em=$('rem').value.trim();if(!tx||!em){rmsg('Enter both the transaction ID and your PayPal email.');return}
@@ -208,7 +203,7 @@ $('usekey').addEventListener('click',async()=>{const v=$('newkey').value.trim(),
  const ALIAS={'change-order':'contractor','scope-creep':'freelance','verbal-agreement':'freelance','contractor':'contractor','freelance':'freelance','landlord':'landlord','agency':'agency','employment':'employment','deadline':'deadline','deposit':'deposit','custom':'custom'};
  const tplKey=ALIAS[(P.get('template')||'').toLowerCase()];
  if(tplKey&&TPL[tplKey]){ts.value=tplKey;const t=TPL[tplKey];$('title').value=t.title;$('job').value=t.job;$('desc').value=t.desc}
- const firePurchase=(tx)=>{if(window.scTrack){const v=(state&&state.pro&&state.pro.plan==='monthly')?9:49;scTrack('purchase',{currency:'USD',value:v,transaction_id:tx||undefined})}};
+ const firePurchase=(tx)=>{if(window.scTrack){const v=(state&&state.pro&&state.pro.plan==='monthly')?5:49;scTrack('purchase',{currency:'USD',value:v,transaction_id:tx||undefined})}};
  if(P.get('paid')==='1'){const tx=(P.get('tx')||P.get('txn_id')||'').replace(/[^A-Za-z0-9]/g,'');history.replaceState(null,'',location.pathname+(tplKey?('?template='+encodeURIComponent(P.get('template'))):''));$('buy').scrollIntoView();rmsg('Confirming your PayPal payment… (this can take up to a minute)');
   for(let i=0;i<10;i++){await refresh();if(state&&state.pro){rmsg('Pro unlocked. Thank you!');firePurchase(tx);return}
    if(tx){const r=await fetch(API+'/verify?ret=1&tx='+encodeURIComponent(tx)).catch(()=>null);if(r&&r.ok){const j=await r.json();if(j.token&&await link(j.token)){rmsg('Pro unlocked. Thank you!');firePurchase(tx);return}}}
