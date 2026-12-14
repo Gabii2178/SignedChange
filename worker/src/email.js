@@ -23,7 +23,7 @@ ${row('Plan', o.plan)}${row('Amount', o.amount)}${row('Date', o.date)}${o.renews
 <li>To use Pro on another device, open <b>"Use your account on another phone / back up"</b> in the app on the first device, copy your private account key, and paste it on the new device.</li>
 <li>Keep that key private. We will never ask you for it, and it is not included in this email for your safety.</li></ol>
 <p style="text-align:center;margin:0 0 22px"><a href="${esc(site)}/app.html" style="display:inline-block;background:#0f4c81;color:#fff;text-decoration:none;font-weight:700;padding:12px 26px;border-radius:9px">Open SignedChange</a></p>
-<p style="margin:0;font-size:13px;color:#5b6b7c;line-height:1.5">${o.plan && /month/i.test(o.plan) ? 'You can cancel any time in your PayPal account (Settings &rarr; Payments &rarr; Automatic payments). ' : ''}PayPal also sent you its own official receipt. Questions or a refund request? Reply to this email or write to <a href="mailto:${esc(support)}" style="color:#0f4c81">${esc(support)}</a>.</p>
+<p style="margin:0;font-size:13px;color:#5b6b7c;line-height:1.5">${o.plan && /month|year/i.test(o.plan) ? 'You can cancel any time in your PayPal account (Settings &rarr; Payments &rarr; Automatic payments). ' : ''}PayPal also sent you its own official receipt. Questions or a refund request? Reply to this email or write to <a href="mailto:${esc(support)}" style="color:#0f4c81">${esc(support)}</a>.</p>
 </td></tr>
 <tr><td style="background:#f6f9fc;padding:14px 28px;font-size:12px;color:#8494a5;text-align:center">SignedChange &middot; <a href="${esc(site)}" style="color:#8494a5">${esc(site.replace(/^https?:\/\//, ''))}</a> &middot; You received this because you bought SignedChange Pro.</td></tr>
 </table></td></tr></table></body></html>`;
@@ -31,7 +31,7 @@ ${row('Plan', o.plan)}${row('Amount', o.amount)}${row('Date', o.date)}${o.renews
 // Look up the buyer's email from the server-side payment record linked to this Pro grant.
 async function buyer(env, pro) {
   if (pro.type === 'life') { const t = await env.PAYMENTS.get('txn:' + pro.ref, 'json'); return t && { email: t.payer_email, name: t.payer_name, plan: 'Pro Lifetime', amount: '$' + (env.PRICE || '49.00') + ' USD (one-time)', date: t.date }; }
-  if (pro.type === 'sub') { const s = await env.PAYMENTS.get('sub:' + pro.ref, 'json'); return s && { email: s.payer_email, name: s.payer_name, plan: 'Pro Monthly', amount: '$' + (env.SUB_PRICE || '9.00') + ' USD / month', date: s.created, renews: s.paidThrough ? new Date(s.paidThrough).toISOString().slice(0, 10) : '' }; }
+  if (pro.type === 'sub') { const s = await env.PAYMENTS.get('sub:' + pro.ref, 'json'); if (!s) return s; const yr = s.plan === 'yearly'; return { email: s.payer_email, name: s.payer_name, plan: yr ? 'Pro Yearly' : 'Pro Monthly', amount: yr ? '$' + (env.YEAR_PRICE || '49.00') + ' USD / year' : '$' + (env.SUB_PRICE || '5.00') + ' USD / month', date: s.created, renews: s.paidThrough ? new Date(s.paidThrough).toISOString().slice(0, 10) : '' }; }
   return null; // gift codes: no buyer email on file
 }
 export async function sendWelcome(env, acctId, pro) {

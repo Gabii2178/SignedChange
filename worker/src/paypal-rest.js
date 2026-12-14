@@ -1,6 +1,7 @@
 // PayPal REST: Smart Subscribe verification + webhooks. Fails closed if credentials are missing.
 import * as D from './docs.js';
-const DAY = 86400e3, BUFFER = 3 * DAY, MAX_AHEAD = 40 * DAY;
+import { planOf, PLAN } from './plans.js';
+const DAY = 86400e3, BUFFER = 3 * DAY;
 let tokCache = null; // {tok, exp}
 const api = env => env.PAYPAL_API || 'https://api-m.paypal.com';
 const configured = env => !!(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET && env.SUB_PLAN_ID);
@@ -23,13 +24,15 @@ const SUBID = /^I-[A-Z0-9]{8,24}$/;
 async function sync(env, id, ps, acctHint) {
   const key = 'sub:' + id;
   const sub = (await env.PAYMENTS.get(key, 'json')) || { status: 'new', paidThrough: 0, created: new Date().toISOString(), src: 'rest' };
-  if (ps.plan_id !== env.SUB_PLAN_ID) return { sub, ok: false, why: 'plan' };
+  const plan = planOf(env, ps.plan_id); // 'monthly' | 'yearly' | null (not one of our plans)
+  if (!plan) return { sub, ok: false, why: 'plan' };
+  sub.plan = plan;
   if (!sub.acct && acctHint && ps.custom_id === acctHint) sub.acct = acctHint;
   if (sub.acct && ps.custom_id !== sub.acct) return { sub, ok: false, why: 'acct' };
   const st = ps.status;
   if (st === 'ACTIVE') {
     const nb = Date.parse(ps.billing_info && ps.billing_info.next_billing_time);
-    if (Number.isFinite(nb)) sub.paidThrough = Math.min(Math.max(sub.paidThrough || 0, nb + BUFFER), Date.now() + MAX_AHEAD);
+    if (Number.isFinite(nb)) sub.paidThrough = Math.min(Math.max(sub.paidThrough || 0, nb + BUFFER), Date.now() + PLAN[plan].maxAhead);
     if (!sub.revoked) { sub.status = 'active'; sub.valid = true; }
   } else if (st === 'CANCELLED') { sub.status = 'cancelled'; sub.cancelledAt = sub.cancelledAt || new Date().toISOString(); } // keeps paid period
   else if (st === 'SUSPENDED' || st === 'EXPIRED') { sub.status = 'ended'; sub.paidThrough = 0; }
@@ -49,7 +52,7 @@ export async function claimSub(req, env, h, acct, json) {
   let ps; try { ps = await getSub(env, id); } catch (e) { return json({ ok: false, error: 'Could not reach PayPal, please try again.', code: String(e && e.message || '').slice(0, 60) }, 502, h); }
   if (!ps) return json({ ok: false, error: 'Subscription not found.' }, 404, h);
   if (ps.status === 'APPROVAL_PENDING' || ps.status === 'APPROVED') return json({ ok: false, pending: true, error: 'PayPal is still activating your subscription…' }, 409, h);
-  if (ps.plan_id !== env.SUB_PLAN_ID || ps.custom_id !== acct.id) return json({ ok: false, error: 'This subscription does not match your account.' }, 403, h);
+  if (!planOf(env, ps.plan_id) || ps.custom_id !== acct.id) return json({ ok: false, error: 'This subscription does not match your account.' }, 403, h);
   if (ps.status !== 'ACTIVE') return json({ ok: false, error: 'Subscription is not active.' }, 402, h);
   const r = await sync(env, id, ps, acct.id);
   if (!r.ok || r.sub.acct !== acct.id || !(r.sub.paidThrough > Date.now()) || r.sub.revoked) return json({ ok: false, error: 'Subscription could not be verified.' }, 403, h);
@@ -97,7 +100,9 @@ async function pp(env, method, path, body) {
   return { s: r.status, j };
 }
 // POST /account/paypal-order — server fixes amount/currency/custom_id; the browser cannot change them.
+// Lifetime is no longer sold: new orders are refused unless LIFETIME_ENABLED="1". Capturing/refunding existing orders still works.
 export async function createOrder(req, env, h, acct, json) {
+  if (env.LIFETIME_ENABLED !== '1') return json({ ok: false, error: 'Pro Lifetime is no longer sold. Please choose Pro Monthly or Pro Yearly.' }, 410, h);
   if (!lifeCfg(env)) return json({ ok: false, error: 'Card checkout is temporarily unavailable. Please try again shortly.' }, 503, h);
   let o; try { o = await pp(env, 'POST', '/v2/checkout/orders', { intent: 'CAPTURE', purchase_units: [{ amount: { currency_code: env.CURRENCY || 'USD', value: env.PRICE || '49.00' }, custom_id: acct.id, description: 'SignedChange Pro Lifetime' }], application_context: { brand_name: 'SignedChange', shipping_preference: 'NO_SHIPPING', user_action: 'PAY_NOW' } }); }
   catch (e) { return json({ ok: false, error: 'Could not reach PayPal, please try again.' }, 502, h); }

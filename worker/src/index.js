@@ -1,6 +1,7 @@
-// SignedChange worker: PayPal IPN (lifetime + monthly subscription) -> KV, accounts, documents, remote signing, server-side PDF.
+// SignedChange worker: PayPal IPN (monthly + yearly subscription; lifetime only if LIFETIME_ENABLED) -> KV, accounts, documents, remote signing, server-side PDF.
 import * as D from './docs.js';
 import * as PP from './paypal-rest.js';
+import { PLAN, planByAmount, planBySignup } from './plans.js';
 const enc = new TextEncoder();
 const hits = new Map(); // per-isolate rate limiter: ip -> {n, t}
 
@@ -129,15 +130,17 @@ async function handleIpn(req, env) {
     if (acctId && !sub.acct) sub.acct = acctId;
     if (f.get('payer_email')) sub.payer_email = f.get('payer_email').toLowerCase();
     if (type === 'subscr_signup') {
-      if (f.get('amount3') !== env.SUB_PRICE || f.get('period3') !== '1 M' || f.get('mc_currency') !== env.CURRENCY) return ok();
-      sub.status = 'active'; sub.valid = true;
+      const plan = planBySignup(env, f.get('amount3'), f.get('period3')); // monthly ("1 M") or yearly ("1 Y") at our current prices
+      if (!plan || f.get('mc_currency') !== env.CURRENCY) return ok();
+      sub.plan = plan; sub.status = 'active'; sub.valid = true;
     } else if (type === 'subscr_payment') {
       const txn = (f.get('txn_id') || '').trim();
-      if (f.get('payment_status') !== 'Completed' || f.get('mc_gross') !== env.SUB_PRICE || f.get('mc_currency') !== env.CURRENCY || !/^[A-Z0-9]{8,24}$/i.test(txn)) return ok();
+      const plan = planByAmount(env, f.get('mc_gross'));
+      if (f.get('payment_status') !== 'Completed' || !plan || f.get('mc_currency') !== env.CURRENCY || !/^[A-Z0-9]{8,24}$/i.test(txn)) return ok();
       if (await env.PAYMENTS.get('txn:' + txn)) return ok(); // duplicate
       await env.PAYMENTS.put('txn:' + txn, JSON.stringify({ payer_email: sub.payer_email || '', date: new Date().toISOString(), sub: subId }));
-      sub.valid = true; if (sub.status === 'new') sub.status = 'active';
-      sub.paidThrough = Math.max(sub.paidThrough || 0, Date.now()) + 32 * 86400e3; sub.lastTxn = txn;
+      sub.plan = plan; sub.valid = true; if (sub.status === 'new') sub.status = 'active';
+      sub.paidThrough = Math.max(sub.paidThrough || 0, Date.now()) + PLAN[plan].ipnDays * 86400e3; sub.lastTxn = txn;
     } else if (type === 'subscr_cancel') { sub.status = 'cancelled'; sub.cancelledAt = new Date().toISOString(); } // keeps Pro until the paid month ends
     else if (type === 'subscr_eot') { sub.status = 'ended'; sub.paidThrough = 0; } // term over: Pro revoked now
     else if (type === 'subscr_failed') { sub.lastFailed = new Date().toISOString(); }
@@ -159,6 +162,7 @@ async function handleIpn(req, env) {
     }
     return ok();
   }
+  if (env.LIFETIME_ENABLED !== '1') return ok(); // Lifetime is no longer sold; refunds of old purchases are handled above
   if (status !== 'Completed' || f.get('mc_gross') !== env.PRICE || f.get('mc_currency') !== env.CURRENCY) return ok();
   const key = 'txn:' + txn;
   if (await env.PAYMENTS.get(key)) return ok(); // duplicate IPN

@@ -5,11 +5,16 @@ compatibility_date = "2024-09-23"
 [vars]
 SITE_ORIGIN = "https://signedchange.com"
 RECEIVER_EMAIL = "YOUR_PAYPAL_RECEIVER_EMAIL"
-PRICE = "49.00"
-SUB_PRICE = "9.00"
+PRICE = "49.00"             # Lifetime: only used if LIFETIME_ENABLED = "1" (no longer sold)
+SUB_PRICE = "5.00"          # Pro Monthly
+YEAR_PRICE = "49.00"        # Pro Yearly
+SUB_PRICE_OLD = "9.00"      # older monthly price still honoured for existing subscribers (comma-separated)
 CURRENCY = "USD"
 PAYPAL_VERIFY_URL = "https://ipnpb.paypal.com/cgi-bin/webscr"
-SUB_PLAN_ID = "YOUR_PAYPAL_SUBSCRIPTION_PLAN_ID"
+# Monthly plan id(s), comma-separated: the new $5 plan first, then the old $9 plan so existing subscribers keep Pro.
+SUB_PLAN_ID = "YOUR_NEW_MONTHLY_PLAN_ID,P-74K152053K411091TNLU5UCQ"
+SUB_PLAN_ID_YEARLY = "YOUR_YEARLY_PLAN_ID"
+# LIFETIME_ENABLED = "1"    # uncomment only to sell Pro Lifetime again
 PAYPAL_API = "https://api-m.paypal.com"
 # Do not commit live PayPal or Cloudflare secrets.
 # Set with: wrangler secret put PAYPAL_CLIENT_SECRET

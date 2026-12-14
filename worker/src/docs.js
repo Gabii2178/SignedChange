@@ -45,7 +45,7 @@ export async function proStatus(env, acct) {
   if (p.type === 'sub') {
     const s = await env.PAYMENTS.get('sub:' + p.ref, 'json');
     if (!s || s.revoked || s.status === 'ended') return null;
-    if ((s.paidThrough || 0) > Date.now()) return { plan: 'monthly', status: s.status, until: new Date(s.paidThrough).toISOString() };
+    if ((s.paidThrough || 0) > Date.now()) return { plan: s.plan === 'yearly' ? 'yearly' : 'monthly', status: s.status, until: new Date(s.paidThrough).toISOString() };
     return null;
   }
   return null;
