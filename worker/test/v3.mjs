@@ -3,7 +3,7 @@ import { writeFileSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 const O='https://signedchange-app.surge.sh';
 const mf = new Miniflare({ scriptPath: 'dist/worker.js', modules: true, kvNamespaces: ['PAYMENTS'], durableObjects:{GIFT_LOCK:'GiftLock'},
-  bindings: { SITE_ORIGIN:O, RECEIVER_EMAIL:'termschange@gmail.com', PRICE:'49.00', SUB_PRICE:'9.00', CURRENCY:'USD', PAYPAL_VERIFY_URL:'http://127.0.0.1:1/', TOKEN_SECRET:'t' } });
+  bindings: { SITE_ORIGIN:O, RECEIVER_EMAIL:'termschange@gmail.com', PRICE:'49.00',LIFETIME_ENABLED:'1', SUB_PRICE:'9.00', CURRENCY:'USD', PAYPAL_VERIFY_URL:'http://127.0.0.1:1/', TOKEN_SECRET:'t' } });
 const res=[]; const t=(n,ok)=>{res.push(!!ok);console.log((ok?'PASS ':'FAIL ')+n)};
 let ipc=0; const req=(p,o={},ip)=>mf.dispatchFetch('http://w'+p,{...o,headers:{Origin:O,'Content-Type':'application/json','CF-Connecting-IP':ip||'2.2.2.'+(ipc++%250),'User-Agent':'TestUA/1.0',...(o.headers||{})}});
 const J=async r=>{try{return await r.json()}catch{return{}}};

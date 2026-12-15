@@ -4,7 +4,7 @@ let calls = 0;
 const mock = http.createServer((q, r) => { let b=''; q.on('data',c=>b+=c); q.on('end',()=>{ calls++;
   r.end(b.startsWith('cmd=_notify-validate&') && !b.includes('forged=1') ? 'VERIFIED' : 'INVALID'); }); }).listen(8799);
 const mf = new Miniflare({ scriptPath: 'dist/worker.js', modules: true, kvNamespaces: ['PAYMENTS'],
-  bindings: { SITE_ORIGIN: 'https://signedchange-app.surge.sh', RECEIVER_EMAIL: 'termschange@gmail.com', PRICE: '49.00', SUB_PRICE: '9.00', CURRENCY: 'USD',
+  bindings: { SITE_ORIGIN: 'https://signedchange-app.surge.sh', RECEIVER_EMAIL: 'termschange@gmail.com', PRICE: '49.00',LIFETIME_ENABLED:'1', SUB_PRICE: '9.00', CURRENCY: 'USD',
     PAYPAL_VERIFY_URL: 'http://127.0.0.1:8799/', TOKEN_SECRET: 'test-secret-123' } });
 const W = 'http://w';
 const ipn = o => mf.dispatchFetch(W+'/ipn', { method:'POST', body: new URLSearchParams({ receiver_email:'termschange@gmail.com', payment_status:'Completed', mc_gross:'49.00', mc_currency:'USD', payer_email:'Buyer@Example.com', ...o }).toString() });

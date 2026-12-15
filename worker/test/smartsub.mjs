@@ -8,7 +8,7 @@ const mock = http.createServer((q, r) => { let b=''; q.on('data',c=>b+=c); q.on(
   if (q.url==='/v1/notifications/verify-webhook-signature') return r.end(JSON.stringify({verification_status:verify}));
   r.statusCode=404; r.end('{}'); }); }).listen(8799);
 const O='https://signedchange-app.surge.sh';
-const base={ SITE_ORIGIN:O, RECEIVER_EMAIL:'termschange@gmail.com', PRICE:'49.00', SUB_PRICE:'9.00', CURRENCY:'USD', PAYPAL_VERIFY_URL:'http://127.0.0.1:8799/x', TOKEN_SECRET:'t', SUB_PLAN_ID:'P-PLAN', PAYPAL_API:'http://127.0.0.1:8799' };
+const base={ SITE_ORIGIN:O, RECEIVER_EMAIL:'termschange@gmail.com', PRICE:'49.00',LIFETIME_ENABLED:'1', SUB_PRICE:'9.00', CURRENCY:'USD', PAYPAL_VERIFY_URL:'http://127.0.0.1:8799/x', TOKEN_SECRET:'t', SUB_PLAN_ID:'P-PLAN', PAYPAL_API:'http://127.0.0.1:8799' };
 const mk=b=>new Miniflare({ scriptPath:'dist/worker.js', modules:true, kvNamespaces:['PAYMENTS'], durableObjects:{GIFT_LOCK:'GiftLock'}, bindings:b });
 const res=[]; const t=(n,ok)=>{res.push(!!ok);console.log((ok?'PASS ':'FAIL ')+n)};
 let ip=0; const R=(mf,p,o={})=>mf.dispatchFetch('http://w'+p,{...o,headers:{Origin:O,'Content-Type':'application/json','CF-Connecting-IP':'9.9.9.'+(ip++),...(o.headers||{})}});
