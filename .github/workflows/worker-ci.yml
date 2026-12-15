@@ -26,7 +26,10 @@ jobs:
           FAILED=""
           for t in plans run v2 v3 gift life smartsub email; do
             echo "=================== test/$t.mjs"
-            node test/$t.mjs || FAILED="$FAILED $t"
+            node test/$t.mjs > /tmp/$t.log 2>&1; code=$?
+            cat /tmp/$t.log
+            # the test files print FAIL lines but do not always exit with an error, so check both
+            if [ $code -ne 0 ] || grep -q "^FAIL " /tmp/$t.log; then FAILED="$FAILED $t"; fi
           done
           if [ -n "$FAILED" ]; then echo "FAILED:$FAILED"; exit 1; fi
           echo "ALL TEST FILES PASSED"

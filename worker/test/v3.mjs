@@ -40,7 +40,7 @@ r=await req('/doc/status?d='+d,{headers:A(a)}); t('owner status pending', (await
 r=await req('/doc/sign',{method:'POST',body:JSON.stringify({d,t:tk,sig:png,name:'Robert B. Client',agree:true,hash:g.hash,tz:'Europe/Paris',typed:true})}); j=await J(r); t('signed', j.ok&&j.finalHash);
 const vk=j.viewKey;
 r=await req(`/doc/decline`,{method:'POST',body:JSON.stringify({d,t:tk,reason:'too late'})}); t('decline after sign rejected', r.status===410);
-r=await req('/doc/verify?id='+d); let v=await J(r); t('verify public: signed + fingerprints, no sigs/contacts', v.ok&&v.status==='signed'&&v.finalHash===j.finalHash&&v.other.name==='Robert B. Client'&&!JSON.stringify(v).includes('data:image')&&!JSON.stringify(v).includes('bob@example.com')&&v.attachments.length===1);
+r=await req('/doc/verify?id='+d); let v=await J(r); t('verify public: signed + fingerprints, no sigs/contacts', v.ok&&v.status==='signed'&&v.finalHash===j.finalHash&&v.other.name==='R. B. C.'&&!JSON.stringify(v).includes('Robert')&&!v.other.company&&!v.other.role&&!JSON.stringify(v).includes('data:image')&&!JSON.stringify(v).includes('bob@example.com')&&v.attachments.length===1);
 t('attachment hash matches sha256', v.attachments[0].hash===createHash('sha256').update(realJpg).digest('hex'));
 t('signature image hash matches', v.otherSigHash===createHash('sha256').update(readFileSync('test/sig.png')).digest('hex'));
 r=await req('/doc/verify?id=bad'); t('verify bad id 400', r.status===400);
