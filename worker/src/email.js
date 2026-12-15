@@ -4,7 +4,7 @@
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const EMAIL = /^[^\s@<>"',;]{1,64}@[^\s@<>"',;]{1,190}\.[a-z]{2,24}$/i;
 export function welcomeHtml(o) {
-  const site = o.site || 'https://signedchange.com', support = o.support || 'termschange@gmail.com';
+  const site = o.site || 'https://signedchange.com', support = o.support || 'support@signedchange.com';
   const row = (k, v) => `<tr><td style="padding:7px 0;color:#5b6b7c;font-size:14px">${esc(k)}</td><td style="padding:7px 0;text-align:right;font-size:14px;font-weight:600;color:#0b2e4f">${esc(v)}</td></tr>`;
   return `<!doctype html><html><body style="margin:0;background:#eef3f8;font-family:Arial,Helvetica,sans-serif;color:#1a2b3c">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef3f8;padding:24px 12px"><tr><td align="center">
@@ -47,7 +47,7 @@ export async function sendWelcome(env, acctId, pro) {
     const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 8000);
     const r = await fetch(env.BREVO_API_URL || 'https://api.brevo.com/v3/smtp/email', { method: 'POST', signal: ctl.signal,
       headers: { 'api-key': (env.BREVO_API_KEY || env.Brevo_api_key), 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ sender: { name: 'SignedChange', email: env.MAIL_FROM || 'termschange@gmail.com' }, replyTo: { email: env.SUPPORT_EMAIL || 'termschange@gmail.com' },
+      body: JSON.stringify({ sender: { name: 'SignedChange', email: env.MAIL_FROM || 'termschange@gmail.com' }, replyTo: { email: env.SUPPORT_EMAIL || 'support@signedchange.com' },
         to: [{ email: to }], subject: 'Welcome to SignedChange Pro \u2605', htmlContent: html, tags: ['pro-welcome'] }) }).finally(() => clearTimeout(tm));
     if (!r.ok) { await env.PAYMENTS.delete(k); return { error: r.status }; }
     await env.PAYMENTS.put(k, JSON.stringify({ state: 'sent', at: new Date().toISOString(), plan: b.plan }));

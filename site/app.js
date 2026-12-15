@@ -171,7 +171,7 @@ const rmsg=t=>{$('rmsg').textContent=t};
 const PP_CLIENT='BAAi-lz10cQgfYEl5iTOYjSX4nNOxG3GhSGsyIfH93vIW66lG7hCQ-GO3jqb1FY5XWKnIHbcfAMkqKy868',SK='sc_sub';
 async function claimSub(id,tries,value){const p=$('pmsg');for(let i=0;i<tries;i++){const j=await api('/account/paypal-sub',{method:'POST',body:JSON.stringify({subscriptionID:id})});
  if(j.ok){await refresh();p.textContent='Pro unlocked. Thank you!';if(window.scTrack)scTrack('purchase',{currency:'USD',value:value||5,transaction_id:id});return true}
- if(!(j.pending||j._s===502||j._s===503||j._s===429)||i===tries-1){p.textContent=(j.error||'Could not confirm the subscription.')+' Your subscription ID: '+id+' (email it to termschange@gmail.com if Pro is not unlocked).';return false}
+ if(!(j.pending||j._s===502||j._s===503||j._s===429)||i===tries-1){p.textContent=(j.error||'Could not confirm the subscription.')+' Your subscription ID: '+id+' (email it to support@signedchange.com if Pro is not unlocked).';return false}
  p.textContent='Confirming your subscription with PayPal…';await new Promise(r=>setTimeout(r,5000))}return false}
 function loadSmartSub(){const kinds=Object.keys(PLANS).filter(k=>$(PLANS[k].box));if(!kinds.length)return;
  const plain=k=>{$(PLANS[k].box).textContent='';$(PLANS[k].btn).hidden=false};

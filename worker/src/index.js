@@ -179,7 +179,7 @@ async function linkToken(req, env, h, acct) {
   if (!data) return json({ ok: false, error: 'This Pro code is not valid any more.' }, 403, h);
   // a purchase / gift can be attached to at most 3 accounts (e.g. phone + laptop + new browser)
   const lk = 'links:' + data.t; const links = (await env.PAYMENTS.get(lk, 'json')) || [];
-  if (!links.includes(acct.id)) { if (links.length >= 3) return json({ ok: false, error: 'This purchase is already used on 3 devices. Contact termschange@gmail.com.' }, 403, h); links.push(acct.id); await env.PAYMENTS.put(lk, JSON.stringify(links)); }
+  if (!links.includes(acct.id)) { if (links.length >= 3) return json({ ok: false, error: 'This purchase is already used on 3 devices. Contact support@signedchange.com.' }, 403, h); links.push(acct.id); await env.PAYMENTS.put(lk, JSON.stringify(links)); }
   const pro = data.t.startsWith('gift:') ? { type: 'gift', ref: data.t } : data.sub ? { type: 'sub', ref: data.sub } : { type: 'life', ref: data.t };
   await D.grantPro(env, acct.id, pro);
   return json({ ok: true, pro: await D.proStatus(env, { pro }) }, 200, h);

@@ -43,7 +43,7 @@ async function sync(env, id, ps, acctHint) {
 }
 // POST /account/paypal-sub {subscriptionID} — called after onApprove; the browser's claim is only a hint.
 export async function claimSub(req, env, h, acct, json) {
-  if (!configured(env)) return json({ ok: false, error: 'Card subscriptions are being set up. Your payment is safe; Pro will be unlocked shortly, or email termschange@gmail.com.' }, 503, h);
+  if (!configured(env)) return json({ ok: false, error: 'Card subscriptions are being set up. Your payment is safe; Pro will be unlocked shortly, or email support@signedchange.com.' }, 503, h);
   let b; try { b = await req.json(); } catch { return json({ ok: false }, 400, h); }
   const id = String((b && b.subscriptionID) || '').trim();
   if (!SUBID.test(id)) return json({ ok: false, error: 'Invalid subscription ID.' }, 400, h);
