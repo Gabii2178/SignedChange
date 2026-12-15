@@ -386,13 +386,14 @@ export async function docStatus(req, url, env, h) {
   const doc = await docAccess(req, url, env); if (!doc) return json({ ok: false, error: 'Not found.' }, 404, h);
   return json({ ok: true, status: doc.status, client: doc.fields.client, biz: doc.fields.biz, title: doc.fields.title, signedAt: doc.signedAt || null, declinedAt: doc.declinedAt || null, declineReason: doc.declineReason || null }, 200, h);
 }
-// Public verification: no signatures, no contact details, no amounts.
+// Public verification: no signatures, no contact details, no amounts, and names only as initials (the full names are on the signed PDF itself).
+const initials = n => { const p = String(n || '').trim().split(/\s+/).filter(Boolean).slice(0, 3).map(w => Array.from(w)[0].toUpperCase()); return p.length ? p.join('. ') + '.' : 'Unknown'; };
 export async function verifyDoc(url, env, h) {
   const id = url.searchParams.get('id'); if (!ID.test(id || '')) return json({ ok: false, error: 'Not a valid document ID.' }, 400, h);
   const doc = await env.PAYMENTS.get('doc:' + id, 'json'); if (!doc) return json({ ok: false, error: 'No document with this ID. It may have been deleted by its owner.' }, 404, h);
   const f = doc.fields;
   return json({ ok: true, id, status: doc.status, title: f.title, coNo: doc.coNo || null, date: f.date, contractDate: f.contractDate || null, created: doc.created, signedAt: doc.signedAt || null, declinedAt: doc.declinedAt || null,
-    mode: doc.mode, creator: { name: f.biz, company: f.bizCo || '', role: f.bizRole || '' }, other: { name: doc.signerName || f.client, company: f.clientCo || '', role: f.clientRole || '' },
+    mode: doc.mode, creator: { name: initials(f.biz), company: '', role: '' }, other: { name: initials(doc.signerName || f.client), company: '', role: '' },
     hash: doc.hash, creatorSigHash: doc.creatorSigHash || null, otherSigHash: doc.otherSigHash || null, finalHash: doc.finalHash || null, attachments: (doc.atts || []).map(a => ({ type: a.type, hash: a.hash })) }, 200, h);
 }
 export async function me(env, acct, h) {

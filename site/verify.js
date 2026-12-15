@@ -6,7 +6,7 @@ async function go(id){$('vmsg').textContent='';$('vres').hidden=true;if(!/^[\w-]
  try{const r=await fetch(API+'/doc/verify?id='+encodeURIComponent(id)),j=await r.json();if(!j.ok){$('vmsg').textContent=j.error||'Not found.';return}
   $('vstat').textContent=ST[j.status]||j.status;const R=$('vrows');R.textContent='';
   const p=o=>o.name+(o.role?', '+o.role:'')+(o.company?' – '+o.company:'');
-  const rows=[['Document',j.title+(j.coNo?' (change order #'+j.coNo+')':'')],['Document ID',j.id],['Date of change',j.date],j.contractDate&&['Original agreement dated',j.contractDate],['Created by',p(j.creator)],['Other party',p(j.other)],
+  const rows=[['Document',j.title+(j.coNo?' (change order #'+j.coNo+')':'')],['Document ID',j.id],['Date of change',j.date],j.contractDate&&['Original agreement dated',j.contractDate],['Created by (initials)',p(j.creator)],['Other party (initials)',p(j.other)],
    ['Created',ut(j.created)],j.signedAt&&['Signed by other party',ut(j.signedAt)+(j.mode==='inperson'?' (in person)':' (remote link)')],j.declinedAt&&['Declined',ut(j.declinedAt)],
    ['Content fingerprint',j.hash,1],j.creatorSigHash&&['Creator signature fingerprint',j.creatorSigHash,1],j.otherSigHash&&['Other party signature fingerprint',j.otherSigHash,1],j.finalHash&&['Signed record fingerprint',j.finalHash,1]]
    .concat(j.attachments.map((a,i)=>['Attachment '+(i+1)+' fingerprint',a.hash,1])).filter(Boolean);

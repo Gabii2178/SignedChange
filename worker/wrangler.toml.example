@@ -11,9 +11,9 @@ YEAR_PRICE = "49.00"        # Pro Yearly
 SUB_PRICE_OLD = "9.00"      # older monthly price still honoured for existing subscribers (comma-separated)
 CURRENCY = "USD"
 PAYPAL_VERIFY_URL = "https://ipnpb.paypal.com/cgi-bin/webscr"
-# Monthly plan id(s), comma-separated: the new $5 plan first, then the old $9 plan so existing subscribers keep Pro.
-SUB_PLAN_ID = "YOUR_NEW_MONTHLY_PLAN_ID,P-74K152053K411091TNLU5UCQ"
-SUB_PLAN_ID_YEARLY = "YOUR_YEARLY_PLAN_ID"
+# Monthly plan id(s), comma-separated. If you ever replace the monthly plan, list the new one first and keep the old id after it so existing subscribers keep Pro.
+SUB_PLAN_ID = "P-74K152053K411091TNLU5UCQ"
+SUB_PLAN_ID_YEARLY = "P-1K226026YN7391205NMQSSVQ"
 # LIFETIME_ENABLED = "1"    # uncomment only to sell Pro Lifetime again
 PAYPAL_API = "https://api-m.paypal.com"
 # Do not commit live PayPal or Cloudflare secrets.

@@ -158,8 +158,8 @@ $('gen').addEventListener('click',async()=>{msg('');clearErr();const mode=modeSe
  g.disabled=false;g.textContent=mode==='inperson'?'Create signed PDF':'Create & get signing link'});
 // ---- payments: Pro Monthly ($5) and Pro Yearly ($49) via PayPal (card data never touches this site) ----
 // PayPal plan ids come from the PayPal dashboard. While an id is still a placeholder, that plan uses the plain PayPal button instead.
-const PLANS={sub:{id:'REPLACE_WITH_MONTHLY_PLAN_ID',box:'ppSub',btn:'paySub',name:'Pro Monthly',value:5,a3:'5.00',t3:'M'},
- year:{id:'REPLACE_WITH_YEARLY_PLAN_ID',box:'ppYear',btn:'payYear',name:'Pro Yearly',value:49,a3:'49.00',t3:'Y'}};
+const PLANS={sub:{id:'P-74K152053K411091TNLU5UCQ',box:'ppSub',btn:'paySub',name:'Pro Monthly',value:5,a3:'5.00',t3:'M'},
+ year:{id:'P-1K226026YN7391205NMQSSVQ',box:'ppYear',btn:'payYear',name:'Pro Yearly',value:49,a3:'49.00',t3:'Y'}};
 const planReady=k=>!/^REPLACE/.test(PLANS[k].id);
 function pay(kind){if(!acct)return;const P=PLANS[kind],fm=document.createElement('form');fm.method='post';fm.action='https://www.paypal.com/cgi-bin/webscr';fm.target='_top';
  const base={business:'termschange@gmail.com',currency_code:'USD',no_shipping:'1',no_note:'1',custom:acct.id,notify_url:API+'/ipn',return:SITE+'/app.html?paid=1',cancel_return:SITE+'/app.html#buy',rm:'1',cbt:'Return to SignedChange'};
