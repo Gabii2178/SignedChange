@@ -60,6 +60,8 @@ async function checkToken(env, token) {
   } catch { return null; }
 }
 
+// Keyed network tag for an IP address. A plain SHA-256 of an IP can be reversed by trying every IPv4 address, so it is keyed with the server secret.
+const ipTag = async (env, ip, n) => env.TOKEN_SECRET ? (await hmac(env.TOKEN_SECRET, 'ip-v2:' + ip)).slice(0, n) : (await sha256hex('ip:' + ip)).slice(0, n);
 async function sha256hex(s) {
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('');
 }
@@ -96,7 +98,7 @@ async function handleRedeem(req, env, h, ip) {
   const g = await env.PAYMENTS.get(key, 'json');
   if (!g || g.status !== 'unused' || g.revoked) return bad();
   const tid = crypto.randomUUID();
-  const who = { ipHash: (await sha256hex('ip:' + ip)).slice(0, 16), ua: (req.headers.get('User-Agent') || '').slice(0, 120), country: req.headers.get('CF-IPCountry') || '' };
+  const who = { ipHash: await ipTag(env, ip, 16), ua: (req.headers.get('User-Agent') || '').slice(0, 120), country: req.headers.get('CF-IPCountry') || '' };
   const stub = env.GIFT_LOCK.get(env.GIFT_LOCK.idFromName(key));
   const r = await (await stub.fetch('https://lock/', { method: 'POST', body: JSON.stringify({ op: 'claim', tid, who }) })).json();
   if (!r.ok) return bad();
@@ -195,7 +197,7 @@ export default {
       if (rateLimited('r:' + ip, 5)) return json({ error: 'Too many attempts, wait a minute.' }, 429, h);
       return handleRedeem(req, env, h, ip);
     }
-    const ipHash = (await sha256hex('ip:' + ip)).slice(0, 24);
+    const ipHash = await ipTag(env, ip, 24);
     const P = url.pathname;
     if (P.startsWith('/doc/') || P.startsWith('/account/')) {
       if (rateLimited('d:' + ip, 60)) return json({ ok: false, error: 'Too many requests, wait a minute.' }, 429, h);

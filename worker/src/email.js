@@ -4,7 +4,7 @@
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const EMAIL = /^[^\s@<>"',;]{1,64}@[^\s@<>"',;]{1,190}\.[a-z]{2,24}$/i;
 export function welcomeHtml(o) {
-  const site = o.site || 'https://signedchange-app.surge.sh', support = o.support || 'termschange@gmail.com';
+  const site = o.site || 'https://signedchange.com', support = o.support || 'termschange@gmail.com';
   const row = (k, v) => `<tr><td style="padding:7px 0;color:#5b6b7c;font-size:14px">${esc(k)}</td><td style="padding:7px 0;text-align:right;font-size:14px;font-weight:600;color:#0b2e4f">${esc(v)}</td></tr>`;
   return `<!doctype html><html><body style="margin:0;background:#eef3f8;font-family:Arial,Helvetica,sans-serif;color:#1a2b3c">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef3f8;padding:24px 12px"><tr><td align="center">

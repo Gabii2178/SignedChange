@@ -80,7 +80,8 @@ export function attOk(d) {
   return { type: m[1], size: bin.length, data: d };
 }
 const DATE = /^\d{4}-\d{2}-\d{2}$/, NUM = /^\d{1,9}([.,]\d{1,2})?$/;
-export const PLACEHOLDER = /\[[^\]\n]{1,60}\]/g;
+// Only the template's own fill-in-the-blank markers are refused. Any other [square brackets] a person types (e.g. "[PO 1234]") are normal text.
+export const PLACEHOLDER = /\[(?:new monthly rent \/ one-time charge|date)\]/gi;
 const num = s => Math.round(parseFloat(String(s || '0').replace(',', '.')) * 100) / 100;
 const PAY = ['', 'completion', 'net7', 'net14', 'net30', 'custom'];
 export function readFields(b) {
@@ -181,11 +182,13 @@ export async function renderPdf(doc, opts = {}) {
   const blue = rgb(0.06, 0.3, 0.5), grey = rgb(0.45, 0.45, 0.45), red = rgb(0.75, 0.2, 0.1);
   const pages = [page];
   const need = h => { if (y - h < 90) { page = pdf.addPage([595, 842]); pages.push(page); y = 790; } };
+  const host = String(opts.site || 'https://signedchange.com').replace(/^https?:\/\//, '');
   const footer = p => {
     if (doc.tier === 'free') {
+      const msg = 'Made with SignedChange - try free at ' + host;
       p.drawRectangle({ x: 0, y: 0, width: 595, height: 34, color: rgb(0.93, 0.96, 1) });
-      p.drawText('Made with SignedChange - try free at signedchange-app.surge.sh', { x: 297 - R.widthOfTextAtSize('Made with SignedChange - try free at signedchange-app.surge.sh', 10) / 2, y: 13, size: 10, font: B, color: blue });
-    } else { const s = 'signedchange-app.surge.sh', w = R.widthOfTextAtSize(s, 7), pw = B.widthOfTextAtSize('PRO', 6) + 10, x0 = 297 - (w + 6 + pw) / 2;
+      p.drawText(msg, { x: 297 - R.widthOfTextAtSize(msg, 10) / 2, y: 13, size: 10, font: B, color: blue });
+    } else { const s = host, w = R.widthOfTextAtSize(s, 7), pw = B.widthOfTextAtSize('PRO', 6) + 10, x0 = 297 - (w + 6 + pw) / 2;
       p.drawText(s, { x: x0, y: 14, size: 7, font: R, color: grey });
       p.drawRectangle({ x: x0 + w + 6, y: 11.5, width: pw, height: 10, color: rgb(0.96, 0.65, 0.14), opacity: 0.9 });
       p.drawText('PRO', { x: x0 + w + 11, y: 14.3, size: 6, font: B, color: rgb(0.35, 0.23, 0) }); }
@@ -231,15 +234,17 @@ export async function renderPdf(doc, opts = {}) {
   await sigBox(L.sigC, f.biz, doc.creatorSig, doc.created, X);
   await sigBox(L.sigO, doc.signerName || f.client, doc.otherSig, doc.signedAt, X + 265);
   y -= 130;
-  const verifyUrl = (opts.site || 'https://signedchange-app.surge.sh') + '/verify.html?id=' + doc.id;
+  const verifyUrl = (opts.site || 'https://signedchange.com') + '/verify.html?id=' + doc.id;
   need(v3 ? 215 : 110);
   const qy = y; text(L.audit, { size: 9, bold: true, color: grey });
   const ut = s => s ? s.replace('T', ' ').slice(0, 19) + ' UTC' : '';
-  const at = [`Document ID: ${doc.id}`, `Created: ${ut(doc.created)}${doc.creatorTz ? ' (creator local timezone: ' + doc.creatorTz + ')' : ''}`];
-  if (doc.creatorIpHash) at.push(`Creator network (hashed IP): ${doc.creatorIpHash.slice(0, 16)}  |  Browser: ${(doc.creatorUA || '-').slice(0, 90)}`);
+  // Privacy: both parties get this PDF, so it must not reveal either party's device, browser, country or timezone.
+  // Those details stay in the stored record (server side) as evidence; the PDF only prints times and a keyed (non-reversible) network tag.
+  const at = [`Document ID: ${doc.id}`, `Created: ${ut(doc.created)}`];
+  if (doc.creatorIpHash) at.push(`Creator network tag: ${doc.creatorIpHash.slice(0, 16)}`);
   at.push(`Signing method: ${doc.mode === 'remote' ? 'remote link (other party signed on their own device)' : 'in person on the creator\'s device'}`);
-  if (doc.signedAt) at.push(`Other party signed: ${ut(doc.signedAt)}${doc.signerCountry ? ' from ' + doc.signerCountry : ''}${doc.signerTz ? ' (local timezone: ' + doc.signerTz + ')' : ''}${doc.signerTyped ? ' - typed-name signature' : ''}`);
-  if (doc.signerIpHash) at.push(`Signer network (hashed IP): ${doc.signerIpHash.slice(0, 16)}  |  Browser: ${(doc.signerUA || '-').slice(0, 90)}`);
+  if (doc.signedAt) at.push(`Other party signed: ${ut(doc.signedAt)}${doc.signerTyped ? ' - typed-name signature' : ''}`);
+  if (doc.signerIpHash) at.push(`Signer network tag: ${doc.signerIpHash.slice(0, 16)}`);
   if (doc.declinedAt) at.push(`Declined: ${ut(doc.declinedAt)}`);
   at.push(`Content fingerprint (SHA-256): ${doc.hash}`);
   if (doc.creatorSigHash) at.push(`Creator signature image (SHA-256): ${doc.creatorSigHash}`);

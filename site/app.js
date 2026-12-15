@@ -51,7 +51,7 @@ function agreeText(){const fr=$('lang').value==='fr',j=$('job').value.trim(),cd=
  return fr?`J'accepte que cette modification (avenant n°…) amende ${j||"l'accord initial"}${cd?' daté du '+cd:''} ; toutes les autres conditions restent inchangées ; ma signature électronique a la même valeur qu'une signature manuscrite.`
  :`I agree this change (CO #…) amends ${j||'the original agreement'}${cd?' dated '+cd:''}; all other terms remain unchanged; my electronic signature has the same effect as a handwritten signature.`}
 // ---- placeholder highlight ----
-const PH=/\[[^\]\n]{1,60}\]/g;
+const PH=/\[(?:new monthly rent \/ one-time charge|date)\]/gi; // only the templates' own fill-in markers; other [brackets] are normal text
 function hilite(){let any=[];['job','desc','payCustom'].forEach(k=>{const v=$(k).value,m=v.match(PH)||[];any=any.concat(m);const e=$(k+'-e');
  if(m.length){$(k).classList.add('ph');$(k).setAttribute('aria-invalid','true');if(e)e.textContent='Replace: '+[...new Set(m)].join(', ')}else{$(k).classList.remove('ph');if(e&&e.dataset.ph!=='0')e.textContent='';$(k).removeAttribute('aria-invalid')}});return any}
 // ---- accessible inline errors ----
