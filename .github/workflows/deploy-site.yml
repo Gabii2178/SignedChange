@@ -1,0 +1,24 @@
+name: Deploy site (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (no real deploy)"
+        type: boolean
+        default: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v1-pricing-update'
+    env:
+      CLOUDFLARE_ACCOUNT_ID: 4bd3da3afba8cc4cea86b00700c325c2
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy static site
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            npx --yes wrangler@4 deploy --config wrangler.site.json --dry-run
+          else
+            npx --yes wrangler@4 deploy --config wrangler.site.json
+          fi

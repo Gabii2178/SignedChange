@@ -3,13 +3,13 @@ import { writeFileSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 const O='https://signedchange-app.surge.sh';
 const mf = new Miniflare({ scriptPath: 'dist/worker.js', modules: true, kvNamespaces: ['PAYMENTS'], durableObjects:{GIFT_LOCK:'GiftLock'},
-  bindings: { SITE_ORIGIN:O, RECEIVER_EMAIL:'termschange@gmail.com', PRICE:'49.00', SUB_PRICE:'9.00', CURRENCY:'USD', PAYPAL_VERIFY_URL:'http://127.0.0.1:1/', TOKEN_SECRET:'t' } });
+  bindings: { SITE_ORIGIN:O, RECEIVER_EMAIL:'termschange@gmail.com', PRICE:'49.00',LIFETIME_ENABLED:'1', SUB_PRICE:'9.00', CURRENCY:'USD', PAYPAL_VERIFY_URL:'http://127.0.0.1:1/', TOKEN_SECRET:'t' } });
 const res=[]; const t=(n,ok)=>{res.push(!!ok);console.log((ok?'PASS ':'FAIL ')+n)};
 let ipc=0; const req=(p,o={},ip)=>mf.dispatchFetch('http://w'+p,{...o,headers:{Origin:O,'Content-Type':'application/json','CF-Connecting-IP':ip||'2.2.2.'+(ipc++%250),'User-Agent':'TestUA/1.0',...(o.headers||{})}});
 const J=async r=>{try{return await r.json()}catch{return{}}};
 const png='data:image/png;base64,'+readFileSync('test/sig.png').toString('base64');
 const jpg='data:image/jpeg;base64,'+Buffer.concat([Buffer.from([0xFF,0xD8,0xFF,0xE0]),Buffer.alloc(300,1)]).toString('base64');
-const realJpg = readFileSync('/tmp/att.jpg'); const attJ='data:image/jpeg;base64,'+realJpg.toString('base64');
+const realJpg = readFileSync('test/att.jpg'); const attJ='data:image/jpeg;base64,'+realJpg.toString('base64');
 const A=a=>({Authorization:`Bearer ${a.id}.${a.key}`});
 const acct=async()=>J(await req('/account/new',{method:'POST'}));
 const F={biz:'Ada Builds',bizCo:'Ada Builds Ltd',bizRole:'Owner',contact:'ada@x.com',client:'Bob Client',clientCo:'Bob Co',clientRole:'Director',clientContact:'bob@example.com',job:'Kitchen remodel',contractDate:'2026-10-01',
@@ -40,7 +40,7 @@ r=await req('/doc/status?d='+d,{headers:A(a)}); t('owner status pending', (await
 r=await req('/doc/sign',{method:'POST',body:JSON.stringify({d,t:tk,sig:png,name:'Robert B. Client',agree:true,hash:g.hash,tz:'Europe/Paris',typed:true})}); j=await J(r); t('signed', j.ok&&j.finalHash);
 const vk=j.viewKey;
 r=await req(`/doc/decline`,{method:'POST',body:JSON.stringify({d,t:tk,reason:'too late'})}); t('decline after sign rejected', r.status===410);
-r=await req('/doc/verify?id='+d); let v=await J(r); t('verify public: signed + fingerprints, no sigs/contacts', v.ok&&v.status==='signed'&&v.finalHash===j.finalHash&&v.other.name==='Robert B. Client'&&!JSON.stringify(v).includes('data:image')&&!JSON.stringify(v).includes('bob@example.com')&&v.attachments.length===1);
+r=await req('/doc/verify?id='+d); let v=await J(r); t('verify public: signed + fingerprints, no sigs/contacts', v.ok&&v.status==='signed'&&v.finalHash===j.finalHash&&v.other.name==='R. B. C.'&&!JSON.stringify(v).includes('Robert')&&!v.other.company&&!v.other.role&&!JSON.stringify(v).includes('data:image')&&!JSON.stringify(v).includes('bob@example.com')&&v.attachments.length===1);
 t('attachment hash matches sha256', v.attachments[0].hash===createHash('sha256').update(realJpg).digest('hex'));
 t('signature image hash matches', v.otherSigHash===createHash('sha256').update(readFileSync('test/sig.png')).digest('hex'));
 r=await req('/doc/verify?id=bad'); t('verify bad id 400', r.status===400);

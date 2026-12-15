@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs';
 const mock = http.createServer((q, r) => { let b=''; q.on('data',c=>b+=c); q.on('end',()=>r.end(b.startsWith('cmd=_notify-validate&') && !b.includes('forged=1') ? 'VERIFIED' : 'INVALID')); }).listen(8798);
 const O='https://signedchange-app.surge.sh';
 const mf = new Miniflare({ scriptPath: 'dist/worker.js', modules: true, kvNamespaces: ['PAYMENTS'], durableObjects:{GIFT_LOCK:'GiftLock'},
-  bindings: { SITE_ORIGIN:O, RECEIVER_EMAIL:'termschange@gmail.com', PRICE:'49.00', SUB_PRICE:'9.00', CURRENCY:'USD', PAYPAL_VERIFY_URL:'http://127.0.0.1:8798/', TOKEN_SECRET:'t-secret' } });
+  bindings: { SITE_ORIGIN:O, RECEIVER_EMAIL:'termschange@gmail.com', PRICE:'49.00',LIFETIME_ENABLED:'1', SUB_PRICE:'9.00', CURRENCY:'USD', PAYPAL_VERIFY_URL:'http://127.0.0.1:8798/', TOKEN_SECRET:'t-secret' } });
 const res=[]; const t=(n,ok)=>{res.push(!!ok);console.log((ok?'PASS ':'FAIL ')+n)};
 let ipc=0; const req=(p,o={},ip)=>mf.dispatchFetch('http://w'+p,{...o,headers:{Origin:O,'Content-Type':'application/json','CF-Connecting-IP':ip||'1.1.1.'+(ipc),...(o.headers||{})}});
 const J=async r=>{try{return await r.json()}catch{return{}}};

@@ -14,7 +14,7 @@ const mock=http.createServer((q,r)=>{let b='';q.on('data',c=>b+=c);q.on('end',()
  r.statusCode=404;r.end('{}')})}).listen(8799);
 let subAcct='';
 const O='https://signedchange-app.surge.sh';
-const base={SITE_ORIGIN:O,RECEIVER_EMAIL:'termschange@gmail.com',PRICE:'49.00',SUB_PRICE:'9.00',CURRENCY:'USD',PAYPAL_VERIFY_URL:'http://127.0.0.1:8799/x',TOKEN_SECRET:'t',SUB_PLAN_ID:'P-PLAN',PAYPAL_API:'http://127.0.0.1:8799',PAYPAL_CLIENT_ID:'cid',PAYPAL_CLIENT_SECRET:'csec',PAYPAL_WEBHOOK_ID:'W',BREVO_API_URL:'http://127.0.0.1:8799/v3/smtp/email'};
+const base={SITE_ORIGIN:O,RECEIVER_EMAIL:'termschange@gmail.com',PRICE:'49.00',LIFETIME_ENABLED:'1',SUB_PRICE:'9.00',CURRENCY:'USD',PAYPAL_VERIFY_URL:'http://127.0.0.1:8799/x',TOKEN_SECRET:'t',SUB_PLAN_ID:'P-PLAN',PAYPAL_API:'http://127.0.0.1:8799',PAYPAL_CLIENT_ID:'cid',PAYPAL_CLIENT_SECRET:'csec',PAYPAL_WEBHOOK_ID:'W',BREVO_API_URL:'http://127.0.0.1:8799/v3/smtp/email'};
 const mk=b=>new Miniflare({scriptPath:'dist/worker.js',modules:true,kvNamespaces:['PAYMENTS'],durableObjects:{GIFT_LOCK:'GiftLock'},bindings:b});
 const res=[];const t=(x,ok)=>{res.push(!!ok);console.log((ok?'PASS ':'FAIL ')+x)};
 let ip=0;const R=(mf,p,o={})=>mf.dispatchFetch('http://w'+p,{...o,headers:{Origin:O,'Content-Type':'application/json','CF-Connecting-IP':'9.9.9.'+(ip++%250),...(o.headers||{})}});

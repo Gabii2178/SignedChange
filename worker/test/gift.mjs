@@ -2,7 +2,7 @@ import { Miniflare } from 'miniflare';
 import { createHmac, createHash } from 'node:crypto';
 const S='test-secret-123';
 const mf = new Miniflare({ scriptPath: 'dist/worker.js', modules: true, kvNamespaces: ['PAYMENTS'], durableObjects:{GIFT_LOCK:'GiftLock'},
-  bindings: { SITE_ORIGIN:'https://signedchange-app.surge.sh', RECEIVER_EMAIL:'termschange@gmail.com', PRICE:'49.00', CURRENCY:'USD', PAYPAL_VERIFY_URL:'http://127.0.0.1:1/', TOKEN_SECRET:S } });
+  bindings: { SITE_ORIGIN:'https://signedchange-app.surge.sh', RECEIVER_EMAIL:'termschange@gmail.com', PRICE:'49.00',LIFETIME_ENABLED:'1', CURRENCY:'USD', PAYPAL_VERIFY_URL:'http://127.0.0.1:1/', TOKEN_SECRET:S } });
 const kv = await mf.getKVNamespace('PAYMENTS');
 const key = c => 'gift:'+createHash('sha256').update('gift-v1:'+c).digest('hex');
 const code='SCGABCDEFGHJKLMNPQRSTUVWXYZ2';

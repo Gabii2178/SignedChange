@@ -1,0 +1,35 @@
+name: Worker tests
+# Runs your whole test suite in GitHub's cloud on every push that touches the Worker. Free, no computer needed.
+on:
+  push:
+    branches: [main, v1-pricing-update]
+    paths: ['worker/**', '.github/workflows/worker-ci.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - name: Build the Worker bundle the tests run against
+        run: npx esbuild src/index.js --bundle --format=esm --outfile=dist/worker.js
+      - name: Run every test file
+        run: |
+          FAILED=""
+          for t in plans run v2 v3 gift life smartsub email; do
+            echo "=================== test/$t.mjs"
+            node test/$t.mjs > /tmp/$t.log 2>&1; code=$?
+            cat /tmp/$t.log
+            # the test files print FAIL lines but do not always exit with an error, so check both
+            if [ $code -ne 0 ] || grep -q "^FAIL " /tmp/$t.log; then FAILED="$FAILED $t"; fi
+          done
+          if [ -n "$FAILED" ]; then echo "FAILED:$FAILED"; exit 1; fi
+          echo "ALL TEST FILES PASSED"

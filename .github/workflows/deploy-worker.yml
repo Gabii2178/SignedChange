@@ -1,0 +1,43 @@
+name: Deploy Worker (manual)
+# Never runs by itself. You start it by hand from the Actions tab (works on a phone).
+# "dry_run" is ON by default: it only builds and checks. Untick it to really deploy.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (build and check only, do NOT deploy)'
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: deploy-signedchange-unlock
+  cancel-in-progress: false
+jobs:
+  deploy:
+    # Only these two branches may deploy. The v2 branch (Gabii2178-patch-1) can never run this.
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v1-pricing-update'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_ACCOUNT_ID: 4bd3da3afba8cc4cea86b00700c325c2
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - name: Plan logic tests (must pass)
+        run: node test/plans.mjs
+      - name: Check the live Worker first (real deploys only)
+        if: ${{ !inputs.dry_run }}
+        run: node scripts/preflight.mjs
+      - name: Dry run (build only)
+        if: ${{ inputs.dry_run }}
+        run: npx --yes wrangler@4 deploy --config wrangler.deploy.json --dry-run --outdir /tmp/out
+      - name: Deploy (keeps all existing variables and secrets)
+        if: ${{ !inputs.dry_run }}
+        run: npx --yes wrangler@4 deploy --config wrangler.deploy.json --keep-vars

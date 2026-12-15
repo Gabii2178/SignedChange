@@ -1,6 +1,7 @@
-// SignedChange worker: PayPal IPN (lifetime + monthly subscription) -> KV, accounts, documents, remote signing, server-side PDF.
+// SignedChange worker: PayPal IPN (monthly + yearly subscription; lifetime only if LIFETIME_ENABLED) -> KV, accounts, documents, remote signing, server-side PDF.
 import * as D from './docs.js';
 import * as PP from './paypal-rest.js';
+import { PLAN, planByAmount, planBySignup } from './plans.js';
 const enc = new TextEncoder();
 const hits = new Map(); // per-isolate rate limiter: ip -> {n, t}
 
@@ -59,6 +60,8 @@ async function checkToken(env, token) {
   } catch { return null; }
 }
 
+// Keyed network tag for an IP address. A plain SHA-256 of an IP can be reversed by trying every IPv4 address, so it is keyed with the server secret.
+const ipTag = async (env, ip, n) => env.TOKEN_SECRET ? (await hmac(env.TOKEN_SECRET, 'ip-v2:' + ip)).slice(0, n) : (await sha256hex('ip:' + ip)).slice(0, n);
 async function sha256hex(s) {
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('');
 }
@@ -95,7 +98,7 @@ async function handleRedeem(req, env, h, ip) {
   const g = await env.PAYMENTS.get(key, 'json');
   if (!g || g.status !== 'unused' || g.revoked) return bad();
   const tid = crypto.randomUUID();
-  const who = { ipHash: (await sha256hex('ip:' + ip)).slice(0, 16), ua: (req.headers.get('User-Agent') || '').slice(0, 120), country: req.headers.get('CF-IPCountry') || '' };
+  const who = { ipHash: await ipTag(env, ip, 16), ua: (req.headers.get('User-Agent') || '').slice(0, 120), country: req.headers.get('CF-IPCountry') || '' };
   const stub = env.GIFT_LOCK.get(env.GIFT_LOCK.idFromName(key));
   const r = await (await stub.fetch('https://lock/', { method: 'POST', body: JSON.stringify({ op: 'claim', tid, who }) })).json();
   if (!r.ok) return bad();
@@ -129,15 +132,17 @@ async function handleIpn(req, env) {
     if (acctId && !sub.acct) sub.acct = acctId;
     if (f.get('payer_email')) sub.payer_email = f.get('payer_email').toLowerCase();
     if (type === 'subscr_signup') {
-      if (f.get('amount3') !== env.SUB_PRICE || f.get('period3') !== '1 M' || f.get('mc_currency') !== env.CURRENCY) return ok();
-      sub.status = 'active'; sub.valid = true;
+      const plan = planBySignup(env, f.get('amount3'), f.get('period3')); // monthly ("1 M") or yearly ("1 Y") at our current prices
+      if (!plan || f.get('mc_currency') !== env.CURRENCY) return ok();
+      sub.plan = plan; sub.status = 'active'; sub.valid = true;
     } else if (type === 'subscr_payment') {
       const txn = (f.get('txn_id') || '').trim();
-      if (f.get('payment_status') !== 'Completed' || f.get('mc_gross') !== env.SUB_PRICE || f.get('mc_currency') !== env.CURRENCY || !/^[A-Z0-9]{8,24}$/i.test(txn)) return ok();
+      const plan = planByAmount(env, f.get('mc_gross'));
+      if (f.get('payment_status') !== 'Completed' || !plan || f.get('mc_currency') !== env.CURRENCY || !/^[A-Z0-9]{8,24}$/i.test(txn)) return ok();
       if (await env.PAYMENTS.get('txn:' + txn)) return ok(); // duplicate
       await env.PAYMENTS.put('txn:' + txn, JSON.stringify({ payer_email: sub.payer_email || '', date: new Date().toISOString(), sub: subId }));
-      sub.valid = true; if (sub.status === 'new') sub.status = 'active';
-      sub.paidThrough = Math.max(sub.paidThrough || 0, Date.now()) + 32 * 86400e3; sub.lastTxn = txn;
+      sub.plan = plan; sub.valid = true; if (sub.status === 'new') sub.status = 'active';
+      sub.paidThrough = Math.max(sub.paidThrough || 0, Date.now()) + PLAN[plan].ipnDays * 86400e3; sub.lastTxn = txn;
     } else if (type === 'subscr_cancel') { sub.status = 'cancelled'; sub.cancelledAt = new Date().toISOString(); } // keeps Pro until the paid month ends
     else if (type === 'subscr_eot') { sub.status = 'ended'; sub.paidThrough = 0; } // term over: Pro revoked now
     else if (type === 'subscr_failed') { sub.lastFailed = new Date().toISOString(); }
@@ -159,6 +164,7 @@ async function handleIpn(req, env) {
     }
     return ok();
   }
+  if (env.LIFETIME_ENABLED !== '1') return ok(); // Lifetime is no longer sold; refunds of old purchases are handled above
   if (status !== 'Completed' || f.get('mc_gross') !== env.PRICE || f.get('mc_currency') !== env.CURRENCY) return ok();
   const key = 'txn:' + txn;
   if (await env.PAYMENTS.get(key)) return ok(); // duplicate IPN
@@ -173,7 +179,7 @@ async function linkToken(req, env, h, acct) {
   if (!data) return json({ ok: false, error: 'This Pro code is not valid any more.' }, 403, h);
   // a purchase / gift can be attached to at most 3 accounts (e.g. phone + laptop + new browser)
   const lk = 'links:' + data.t; const links = (await env.PAYMENTS.get(lk, 'json')) || [];
-  if (!links.includes(acct.id)) { if (links.length >= 3) return json({ ok: false, error: 'This purchase is already used on 3 devices. Contact termschange@gmail.com.' }, 403, h); links.push(acct.id); await env.PAYMENTS.put(lk, JSON.stringify(links)); }
+  if (!links.includes(acct.id)) { if (links.length >= 3) return json({ ok: false, error: 'This purchase is already used on 3 devices. Contact support@signedchange.com.' }, 403, h); links.push(acct.id); await env.PAYMENTS.put(lk, JSON.stringify(links)); }
   const pro = data.t.startsWith('gift:') ? { type: 'gift', ref: data.t } : data.sub ? { type: 'sub', ref: data.sub } : { type: 'life', ref: data.t };
   await D.grantPro(env, acct.id, pro);
   return json({ ok: true, pro: await D.proStatus(env, { pro }) }, 200, h);
@@ -191,7 +197,7 @@ export default {
       if (rateLimited('r:' + ip, 5)) return json({ error: 'Too many attempts, wait a minute.' }, 429, h);
       return handleRedeem(req, env, h, ip);
     }
-    const ipHash = (await sha256hex('ip:' + ip)).slice(0, 24);
+    const ipHash = await ipTag(env, ip, 24);
     const P = url.pathname;
     if (P.startsWith('/doc/') || P.startsWith('/account/')) {
       if (rateLimited('d:' + ip, 60)) return json({ ok: false, error: 'Too many requests, wait a minute.' }, 429, h);

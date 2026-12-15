@@ -1,0 +1,9 @@
+{
+  "name": "signedchange-unlock",
+  "main": "src/index.js",
+  "compatibility_date": "2024-09-23",
+  "observability": { "enabled": true },
+  "vars": { "SUB_PRICE_OLD": "9.00" },
+  "kv_namespaces": [{ "binding": "PAYMENTS", "id": "5c355c98162342beba5b66c3f7c6b438" }],
+  "durable_objects": { "bindings": [{ "name": "GIFT_LOCK", "class_name": "GiftLock" }] }
+}
