@@ -9,7 +9,7 @@ let ipc=0; const req=(p,o={},ip)=>mf.dispatchFetch('http://w'+p,{...o,headers:{O
 const J=async r=>{try{return await r.json()}catch{return{}}};
 const png='data:image/png;base64,'+readFileSync('test/sig.png').toString('base64');
 const jpg='data:image/jpeg;base64,'+Buffer.concat([Buffer.from([0xFF,0xD8,0xFF,0xE0]),Buffer.alloc(300,1)]).toString('base64');
-const realJpg = readFileSync('/tmp/att.jpg'); const attJ='data:image/jpeg;base64,'+realJpg.toString('base64');
+const realJpg = readFileSync('test/att.jpg'); const attJ='data:image/jpeg;base64,'+realJpg.toString('base64');
 const A=a=>({Authorization:`Bearer ${a.id}.${a.key}`});
 const acct=async()=>J(await req('/account/new',{method:'POST'}));
 const F={biz:'Ada Builds',bizCo:'Ada Builds Ltd',bizRole:'Owner',contact:'ada@x.com',client:'Bob Client',clientCo:'Bob Co',clientRole:'Director',clientContact:'bob@example.com',job:'Kitchen remodel',contractDate:'2026-10-01',
