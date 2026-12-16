@@ -56,7 +56,7 @@ export async function grantPro(env, acctId, pro) {
   if (!a) return false;
   a.pro = pro; await env.PAYMENTS.put('acct:' + acctId, JSON.stringify(a));
   // post-unlock hook only: welcome email if Pro is really active now (dormant without BREVO_API_KEY)
-  if (env.BREVO_API_KEY && (pro.type === 'life' || pro.type === 'sub')) { try { if (await proStatus(env, { pro })) await sendWelcome(env, acctId, pro); } catch {} }
+  if ((env.BREVO_API_KEY || env.Brevo_api_key) && (pro.type === 'life' || pro.type === 'sub')) { try { if (await proStatus(env, { pro })) await sendWelcome(env, acctId, pro); } catch {} }
   return true;
 }
 

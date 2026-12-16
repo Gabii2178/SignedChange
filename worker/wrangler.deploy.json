@@ -3,7 +3,20 @@
   "main": "src/index.js",
   "compatibility_date": "2024-09-23",
   "observability": { "enabled": true },
-  "vars": { "SUB_PRICE_OLD": "9.00" },
+  "vars": {
+    "CURRENCY": "USD",
+    "PAYPAL_API": "https://api-m.paypal.com",
+    "PAYPAL_CLIENT_ID": "BAAi-lz10cQgfYEl5iTOYjSX4nNOxG3GhSGsyIfH93vIW66lG7hCQ-GO3jqb1FY5XWKnIHbcfAMkqKy868",
+    "PAYPAL_VERIFY_URL": "https://ipnpb.paypal.com/cgi-bin/webscr",
+    "PAYPAL_WEBHOOK_ID": "5GT536108B246740H",
+    "RECEIVER_EMAIL": "termschange@gmail.com",
+    "SITE_ORIGIN": "https://signedchange.com",
+    "SUB_PLAN_ID": "P-74K152053K411091TNLU5UCQ",
+    "SUB_PLAN_ID_YEARLY": "P-1K226026YN7391205NMQSSVQ",
+    "SUB_PRICE": "5.00",
+    "SUB_PRICE_OLD": "9.00",
+    "YEAR_PRICE": "49.00"
+  },
   "kv_namespaces": [{ "binding": "PAYMENTS", "id": "5c355c98162342beba5b66c3f7c6b438" }],
   "durable_objects": { "bindings": [{ "name": "GIFT_LOCK", "class_name": "GiftLock" }] }
 }
