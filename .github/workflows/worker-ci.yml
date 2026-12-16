@@ -4,6 +4,8 @@ on:
   push:
     branches: [main, v1-pricing-update]
     paths: ['worker/**', '.github/workflows/worker-ci.yml']
+  pull_request:
+    paths: ['worker/**', '.github/workflows/worker-ci.yml']
   workflow_dispatch:
 permissions:
   contents: read
