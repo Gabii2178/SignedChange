@@ -26,7 +26,7 @@ jobs:
       - name: Run every test file
         run: |
           FAILED=""
-          for t in plans run v2 v3 gift life smartsub email; do
+          for t in plans run v2 v3 gift life smartsub email founding; do
             echo "=================== test/$t.mjs"
             node test/$t.mjs > /tmp/$t.log 2>&1; code=$?
             cat /tmp/$t.log
