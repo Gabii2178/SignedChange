@@ -17,7 +17,7 @@ export function planOf(env, planId) {
   const id = String(planId || '');
   if (!id) return null;
   if (list(env.SUB_PLAN_ID_YEARLY).includes(id)) return 'yearly';
-  if (list(env.SUB_PLAN_ID).includes(id)) return 'monthly';
+  if (list(env.SUB_PLAN_ID).includes(id) || isFounding(env, id)) return 'monthly';
   return null;
 }
 
@@ -36,4 +36,15 @@ export function planByAmount(env, amount) {
 export function planBySignup(env, amount3, period3) {
   const plan = planByAmount(env, amount3);
   return plan && PLAN[plan].ipnPeriod === period3 ? plan : null;
+}
+
+// Founding offer: FOUNDING_PLAN_ID is a separate PayPal plan (first month free as a PayPal trial, then the monthly price).
+// It counts as 'monthly'. FOUNDING_CAP is how many accounts may ever get it (counted server-side in the GiftLock Durable Object).
+export function isFounding(env, planId) {
+  const id = String(planId || '');
+  return !!id && list(env.FOUNDING_PLAN_ID).includes(id);
+}
+export function foundingCap(env) {
+  const n = parseInt(String(env.FOUNDING_CAP || '0'), 10);
+  return Number.isFinite(n) ? Math.max(0, Math.min(n, 1000)) : 0;
 }

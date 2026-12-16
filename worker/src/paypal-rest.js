@@ -1,6 +1,6 @@
 // PayPal REST: Smart Subscribe verification + webhooks. Fails closed if credentials are missing.
 import * as D from './docs.js';
-import { planOf, PLAN } from './plans.js';
+import { planOf, PLAN, isFounding, foundingCap } from './plans.js';
 const DAY = 86400e3, BUFFER = 3 * DAY;
 let tokCache = null; // {tok, exp}
 const api = env => env.PAYPAL_API || 'https://api-m.paypal.com';
@@ -30,6 +30,19 @@ async function sync(env, id, ps, acctHint) {
   if (!sub.acct && acctHint && ps.custom_id === acctHint) sub.acct = acctHint;
   if (sub.acct && ps.custom_id !== sub.acct) return { sub, ok: false, why: 'acct' };
   const st = ps.status;
+  if (isFounding(env, ps.plan_id)) { // founding offer: claim one of the capped spots the first time PayPal says ACTIVE
+    if (typeof sub.founding === 'string' && sub.founding.startsWith('refused')) return { sub, ok: false, why: 'founding', reason: sub.founding.slice(8) };
+    if (sub.founding !== 'yes' && st === 'ACTIVE') {
+      const reason = await claimFounding(env, id, ps);
+      if (reason) {
+        sub.founding = 'refused:' + reason; sub.status = 'ended'; sub.paidThrough = 0; sub.valid = false; sub.ppStatus = st; sub.synced = new Date().toISOString();
+        await env.PAYMENTS.put(key, JSON.stringify(sub));
+        try { await cancelSub(env, id, 'Founding offer not available for this account'); sub.cancelledAtPayPal = true; await env.PAYMENTS.put(key, JSON.stringify(sub)); } catch {}
+        return { sub, ok: false, why: 'founding', reason };
+      }
+      sub.founding = 'yes';
+    }
+  }
   if (st === 'ACTIVE') {
     const nb = Date.parse(ps.billing_info && ps.billing_info.next_billing_time);
     if (Number.isFinite(nb)) sub.paidThrough = Math.min(Math.max(sub.paidThrough || 0, nb + BUFFER), Date.now() + PLAN[plan].maxAhead);
@@ -40,6 +53,38 @@ async function sync(env, id, ps, acctHint) {
   sub.ppStatus = st; sub.synced = new Date().toISOString();
   await env.PAYMENTS.put(key, JSON.stringify(sub));
   return { sub, ok: true };
+}
+// ---------- Founding offer (first month free, then monthly price; capped at FOUNDING_CAP accounts) ----------
+const ACCT = /^[\w-]{20,40}$/;
+const foundingLock = (env, body) => env.GIFT_LOCK.get(env.GIFT_LOCK.idFromName('founding-v1')).fetch('https://lock/', { method: 'POST', body: JSON.stringify(body) }).then(r => r.json());
+async function payerTag(env, email) { // keyed hash, so the stored list never contains readable emails
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.TOKEN_SECRET || 'x'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode('payer-v1:' + String(email).trim().toLowerCase()));
+  return [...new Uint8Array(sig)].slice(0, 16).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+// Returns null when a spot was claimed (or was already this subscription's), otherwise a short reason.
+async function claimFounding(env, id, ps) {
+  const acct = String(ps.custom_id || '');
+  if (!ACCT.test(acct) || !(await env.PAYMENTS.get('acct:' + acct))) return 'account';
+  const email = ps.subscriber && ps.subscriber.email_address;
+  const r = await foundingLock(env, { op: 'fclaim', acct, sub: id, payer: email ? await payerTag(env, email) : '', cap: foundingCap(env) });
+  return r && r.ok ? null : String((r && r.reason) || 'full').replace(/[^a-z]/g, '').slice(0, 10) || 'full';
+}
+async function cancelSub(env, id, reason) {
+  const r = await fetch(api(env) + '/v1/billing/subscriptions/' + encodeURIComponent(id) + '/cancel', { method: 'POST', headers: { Authorization: 'Bearer ' + await accessToken(env), 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) });
+  if (!r.ok && r.status !== 422) throw new Error('paypal cancel ' + r.status);
+}
+const FOUNDING_MSG = {
+  full: 'Sorry, all founding spots were just taken.',
+  account: 'This account has already used the founding offer.',
+  payer: 'This PayPal account has already used the founding offer.',
+};
+// GET /founding — public, no personal data.
+export async function foundingStatus(env, h, json) {
+  const cap = foundingCap(env), plan = String(env.FOUNDING_PLAN_ID || '').split(',')[0].trim();
+  if (!plan || !cap || !configured(env)) return json({ ok: true, open: false, cap: 0, left: 0 }, 200, h);
+  let r; try { r = await foundingLock(env, { op: 'fstatus', cap }); } catch { return json({ ok: false, error: 'Please try again.' }, 503, h); }
+  return json({ ok: true, open: r.left > 0, cap, left: r.left, plan }, 200, h);
 }
 // POST /account/paypal-sub {subscriptionID} — called after onApprove; the browser's claim is only a hint.
 export async function claimSub(req, env, h, acct, json) {
@@ -55,6 +100,7 @@ export async function claimSub(req, env, h, acct, json) {
   if (!planOf(env, ps.plan_id) || ps.custom_id !== acct.id) return json({ ok: false, error: 'This subscription does not match your account.' }, 403, h);
   if (ps.status !== 'ACTIVE') return json({ ok: false, error: 'Subscription is not active.' }, 402, h);
   const r = await sync(env, id, ps, acct.id);
+  if (!r.ok && r.why === 'founding') return json({ ok: false, founding: true, error: (FOUNDING_MSG[r.reason] || FOUNDING_MSG.full) + ' Your PayPal subscription was cancelled, so you will not be charged. You can still subscribe to Pro Monthly at $5/month.' }, 409, h);
   if (!r.ok || r.sub.acct !== acct.id || !(r.sub.paidThrough > Date.now()) || r.sub.revoked) return json({ ok: false, error: 'Subscription could not be verified.' }, 403, h);
   await D.grantPro(env, acct.id, { type: 'sub', ref: id });
   return json({ ok: true, pro: await D.proStatus(env, { pro: { type: 'sub', ref: id } }) }, 200, h);

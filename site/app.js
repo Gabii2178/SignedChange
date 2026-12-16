@@ -183,7 +183,19 @@ function loadSmartSub(){const kinds=Object.keys(PLANS).filter(k=>$(PLANS[k].box)
   createSubscription:async(data,actions)=>{await ensure();if(window.scTrack)scTrack('begin_checkout',{currency:'USD',value:P.value,item_name:P.name});return actions.subscription.create({plan_id:P.id,custom_id:acct.id})},
   onApprove:async(data)=>{try{localStorage.setItem(SK,data.subscriptionID)}catch(e){}$('pmsg').textContent='Confirming your subscription with PayPal…';await claimSub(data.subscriptionID,8,P.value)},
   onError:()=>{$('pmsg').textContent='PayPal could not start the checkout. Please try again, or use the button below.';$(P.btn).hidden=false}
- }).render('#'+P.box).catch(()=>plain(k))}catch(e){plain(k)}})};document.head.appendChild(s)}
+ }).render('#'+P.box).catch(()=>plain(k))}catch(e){plain(k)}});foundingP.then(renderFounding)};document.head.appendChild(s)}
+// ---- Founding offer: first 20 users get the first month free, then $5/month. Spots are counted and enforced on the server. ----
+let FOUND=null;const fLeft=t=>{const e=$('fLeft');if(e)e.textContent=t};
+const FULL='All founding spots are taken. Pro Monthly below is $5/month.';
+const foundingP=api('/founding').then(j=>{FOUND=j&&j.ok?j:null;if(!FOUND){fLeft('Founding spots could not be checked. Please reload the page.');return}
+ if(FOUND.open)fLeft(FOUND.left+' of '+FOUND.cap+' founding spots left.');else{fLeft(FULL);if($('ppFound'))$('ppFound').textContent=''}}).catch(()=>fLeft('Founding spots could not be checked. Please reload the page.'));
+function renderFounding(){if(!FOUND||!FOUND.open||!/^P-[A-Z0-9]{10,40}$/.test(String(FOUND.plan))||!$('ppFound')||!window.paypal)return;$('ppFound').textContent='';
+ try{window.paypal.Buttons({style:{shape:'rect',color:'gold',layout:'vertical',label:'subscribe'},
+  createSubscription:async(data,actions)=>{await ensure();const s=await api('/founding');if(!s.ok||!s.open){fLeft(FULL);throw new Error('full')}
+   if(window.scTrack)scTrack('begin_checkout',{currency:'USD',value:0,item_name:'Pro Monthly (founding offer)'});return actions.subscription.create({plan_id:FOUND.plan,custom_id:acct.id})},
+  onApprove:async(data)=>{try{localStorage.setItem(SK,data.subscriptionID)}catch(e){}$('pmsg').textContent='Confirming your founding spot with PayPal…';await claimSub(data.subscriptionID,8,0)},
+  onError:()=>{if(FOUND&&FOUND.open)$('pmsg').textContent='PayPal could not start the founding checkout. Please try again.'}
+ }).render('#ppFound').catch(()=>{})}catch(e){}}
 loadSmartSub();
 // Pro Lifetime is no longer sold. People who bought it earlier keep Pro through "Restore Pro" (below) or their account key.
 

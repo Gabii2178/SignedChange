@@ -179,3 +179,4 @@ blockquote.reason{margin:6px 0;padding:8px 10px;background:#fdf1f3;border-left:3
 .probadge.nb{margin-left:.5em}
 .isPro{display:flex;align-items:center;gap:.55em;font-weight:600}
 summary .probadge{margin-left:.4em}
+.card.founding{margin:0 0 22px}@media(min-width:900px){.card.hl.founding{transform:none}}
