@@ -84,8 +84,28 @@ export class GiftLock {
     if (body.op === 'use') { const n = (await this.state.storage.get('n')) || 0; if (body.limit != null && n >= body.limit) return Response.json({ ok: false, n }); await this.state.storage.put('n', n + 1); return Response.json({ ok: true, n: n + 1 }); }
     if (body.op === 'unuse') { const n = (await this.state.storage.get('n')) || 0; if (n > 0) await this.state.storage.put('n', n - 1); return Response.json({ ok: true }); }
     if (body.op === 'get') return Response.json({ ok: true, n: (await this.state.storage.get('n')) || 0 });
+    if (body.op === 'fstatus' || body.op === 'fclaim') return Response.json(await this.founding(body));
     if (body.op === 'revoke') { const cur = (await this.state.storage.get('claim')) || {}; await this.state.storage.put('claim', { ...cur, revoked: true }); return Response.json({ ok: true }); }
     return Response.json({ ok: false }, { status: 400 });
+  }
+  // Founding-offer slots (only used on the instance named 'founding-v1'). Single-threaded, so the cap can never be exceeded.
+  // f = { slots: { acctId: { sub, at } }, payers: { payerTag: acctId } }. One slot per account and per PayPal payer.
+  async founding(body) {
+    const st = this.state.storage;
+    const f = (await st.get('f')) || { slots: {}, payers: {} };
+    const cap = Math.max(0, Math.min(Number(body.cap) || 0, 1000));
+    const taken = Object.keys(f.slots).length;
+    if (body.op === 'fstatus') return { ok: true, taken, left: Math.max(0, cap - taken) };
+    const acct = String(body.acct || ''), sub = String(body.sub || ''), payer = String(body.payer || '');
+    if (!acct || !sub) return { ok: false, reason: 'bad' };
+    const mine = f.slots[acct];
+    if (mine) return mine.sub === sub ? { ok: true, already: true } : { ok: false, reason: 'account' };
+    if (payer && f.payers[payer] && f.payers[payer] !== acct) return { ok: false, reason: 'payer' };
+    if (taken >= cap) return { ok: false, reason: 'full' };
+    f.slots[acct] = { sub, at: new Date().toISOString() };
+    if (payer) f.payers[payer] = acct;
+    await st.put('f', f);
+    return { ok: true, taken: taken + 1 };
   }
 }
 
@@ -219,6 +239,10 @@ export default {
       return json({ error: 'not found' }, 404, h);
     }
     if (req.method !== 'GET') return json({ error: 'method' }, 405, h);
+    if (url.pathname === '/founding') { // public: is the founding offer open, and how many spots are left
+      if (rateLimited('f:' + ip, 30)) return json({ ok: false, error: 'Too many requests, wait a minute.' }, 429, h);
+      return PP.foundingStatus(env, h, json);
+    }
     if (url.pathname === '/verify' || url.pathname === '/check') {
       if (rateLimited(ip)) return json({ error: 'Too many attempts, wait a minute.' }, 429, h);
     }
