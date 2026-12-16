@@ -163,17 +163,176 @@ export const finalHash = doc => sha256hex(JSON.stringify(['final-v3', doc.hash, 
 const T = {
   en: { draft: 'DRAFT - AWAITING SIGNATURE OF ', declined: 'DECLINED BY ', co: 'Change order #', date: 'Date', from: 'From', other: 'Other party', job: 'Job / contract', cdate: 'Original agreement dated',
     change: 'Agreed change:', lines: 'Price breakdown:', orig: 'Original contract amount', inc: 'This change (increase)', dec: 'This change (decrease)', none: 'This change (no price change)',
-    tax: 'Tax', chtot: 'Total of this change', newtot: 'New contract total', agreed: 'Agreed amount (this change): ', sched: 'Schedule impact', newDate: 'New completion date', days: 'Days added',
+    tax: 'Tax', chtot: 'Total of this change', newtot: 'New contract total', agreed: 'Agreed amount (this change): ', sched: 'Schedule impact', newDate: 'New completion date', days: 'Schedule change (days)',
     pay: 'Payment terms', due: 'Due', method: 'Method', terms: { completion: 'On completion of this change', net7: 'Net 7 (within 7 days)', net14: 'Net 14 (within 14 days)', net30: 'Net 30 (within 30 days)' },
     sigC: 'Signed by (creator)', sigO: 'Signed by (other party)', name: 'Name: ', signed: 'Signed ', notyet: 'Not signed yet', audit: 'Audit trail', scan: 'Scan to verify', att: 'Attachment ', reason: 'Reason: ' },
   fr: { draft: 'BROUILLON - EN ATTENTE DE LA SIGNATURE DE ', declined: 'REFUSÉ PAR ', co: 'Avenant n°', date: 'Date', from: 'De', other: 'Autre partie', job: 'Travail / contrat', cdate: 'Accord initial daté du',
     change: 'Modification convenue :', lines: 'Détail du prix :', orig: 'Montant du contrat initial', inc: 'Cette modification (hausse)', dec: 'Cette modification (baisse)', none: 'Cette modification (sans changement de prix)',
-    tax: 'Taxe', chtot: 'Total de cette modification', newtot: 'Nouveau total du contrat', agreed: 'Montant convenu (cette modification) : ', sched: 'Impact sur le calendrier', newDate: "Nouvelle date d'achèvement", days: 'Jours ajoutés',
+    tax: 'Taxe', chtot: 'Total de cette modification', newtot: 'Nouveau total du contrat', agreed: 'Montant convenu (cette modification) : ', sched: 'Impact sur le calendrier', newDate: "Nouvelle date d'achèvement", days: 'Écart de calendrier (jours)',
     pay: 'Conditions de paiement', due: 'Échéance', method: 'Moyen', terms: { completion: 'À la fin de cette modification', net7: 'Sous 7 jours', net14: 'Sous 14 jours', net30: 'Sous 30 jours' },
     sigC: 'Signé par (créateur)', sigO: 'Signé par (autre partie)', name: 'Nom : ', signed: 'Signé le ', notyet: 'Pas encore signé', audit: "Piste d'audit", scan: 'Scanner pour vérifier', att: 'Pièce jointe ', reason: 'Motif : ' } };
 const fmt = (n, cur, sign) => (sign && n > 0 ? '+' : n < 0 ? '-' : '') + (cur ? cur + ' ' : '') + Math.abs(n).toFixed(2);
 
+// ---------- Professional layout (v3 documents) ----------
+const C_NAVY = rgb(0.05, 0.16, 0.31), C_BLUE = rgb(0.06, 0.3, 0.5), C_INK = rgb(0.1, 0.12, 0.16), C_MUTE = rgb(0.42, 0.46, 0.52),
+  C_LINE = rgb(0.84, 0.87, 0.91), C_PANEL = rgb(0.95, 0.968, 0.985), C_GREEN = rgb(0.09, 0.5, 0.28), C_AMBER = rgb(0.8, 0.5, 0.05), C_RED = rgb(0.75, 0.2, 0.1), C_WHITE = rgb(1, 1, 1);
+const N = {
+  en: { from: 'FROM', to: 'TO', job: 'JOB / CONTRACT', agr: 'ORIGINAL AGREEMENT', chg: 'DATE OF THIS CHANGE', what: 'AGREED CHANGE', price: 'PRICING', dsc: 'DESCRIPTION', amt: 'AMOUNT', sch: 'SCHEDULE', pay: 'PAYMENT', agree: 'AGREEMENT', sigs: 'SIGNATURES', ver: 'VERIFICATION', page: 'Page', of: 'of', both: 'SIGNED BY BOTH PARTIES', wait: 'AWAITING SIGNATURE OF ', dec: 'DECLINED BY ', days: 'Schedule change (days)', signedTag: 'SIGNED', pending: 'PENDING', none: 'Not specified', doc: 'Document ID', created: 'Created', method: 'Signing method', remote: 'Remote link (other party signed on their own device)', person: 'In person, on the creator\'s device', osigned: 'Other party signed', typed: 'typed-name signature', fp: 'Content fingerprint (SHA-256)', cs: 'Creator signature (SHA-256)', os: 'Other signature (SHA-256)', fin: 'Signed record (SHA-256)', verify: 'Verify this record', declined: 'Declined', tagc: 'Creator network tag', tags: 'Signer network tag' },
+  fr: { from: 'DE', to: 'POUR', job: 'TRAVAIL / CONTRAT', agr: 'ACCORD INITIAL', chg: 'DATE DE CETTE MODIFICATION', what: 'MODIFICATION CONVENUE', price: 'PRIX', dsc: 'DESCRIPTION', amt: 'MONTANT', sch: 'CALENDRIER', pay: 'PAIEMENT', agree: 'ACCORD', sigs: 'SIGNATURES', ver: 'VÉRIFICATION', page: 'Page', of: 'sur', both: 'SIGNÉ PAR LES DEUX PARTIES', wait: 'EN ATTENTE DE LA SIGNATURE DE ', dec: 'REFUSÉ PAR ', days: 'Écart de calendrier (jours)', signedTag: 'SIGNÉ', pending: 'EN ATTENTE', none: 'Non précisé', doc: 'ID du document', created: 'Créé', method: 'Mode de signature', remote: 'Lien à distance (l\'autre partie a signé sur son appareil)', person: 'En personne, sur l\'appareil du créateur', osigned: 'Autre partie a signé', typed: 'signature par nom saisi', fp: 'Empreinte du contenu (SHA-256)', cs: 'Signature du créateur (SHA-256)', os: 'Signature de l\'autre partie (SHA-256)', fin: 'Dossier signé (SHA-256)', verify: 'Vérifier ce dossier', declined: 'Refusé', tagc: 'Balise réseau du créateur', tags: 'Balise réseau du signataire' }
+};
+async function renderPdfPro(doc, opts = {}) {
+  const pdf = await PDFDocument.create();
+  const f = doc.fields, fr = f.lang === 'fr', L = T[fr ? 'fr' : 'en'], K = N[fr ? 'fr' : 'en'];
+  pdf.setTitle(pdfSafe(f.title)); pdf.setSubject(pdfSafe('Change order #' + doc.coNo)); pdf.setCreator('SignedChange'); pdf.setProducer('SignedChange');
+  const R = await pdf.embedFont(StandardFonts.Helvetica), B = await pdf.embedFont(StandardFonts.HelveticaBold), M = await pdf.embedFont(StandardFonts.Courier);
+  const PW = 595, PH = 842, X = 44, W = PW - 88, BOT = 70;
+  const host = String(opts.site || 'https://signedchange.com').replace(/^https?:\/\//, '');
+  const pages = []; let page, y;
+  const S = pdfSafe, tw = (t, s, fo = R) => fo.widthOfTextAtSize(S(t), s);
+  const put = (t, x, yy, s, fo = R, color = C_INK) => page.drawText(S(t), { x, y: yy, size: s, font: fo, color });
+  const putR = (t, xr, yy, s, fo = R, color = C_INK) => put(t, xr - tw(t, s, fo), yy, s, fo, color);
+  const rect = (x, yy, w, h, color) => page.drawRectangle({ x, y: yy, width: w, height: h, color });
+  const box = (x, yy, w, h, color) => page.drawRectangle({ x, y: yy, width: w, height: h, borderColor: color, borderWidth: 0.8 });
+  const hline = (x1, x2, yy, color = C_LINE, t = 0.7) => page.drawLine({ start: { x: x1, y: yy }, end: { x: x2, y: yy }, thickness: t, color });
+  const status = doc.status === 'signed' ? { t: K.both, c: C_GREEN } : doc.status === 'declined' ? { t: K.dec + S(doc.declinedBy || f.client).toUpperCase(), c: C_RED } : { t: K.wait + S(f.client).toUpperCase(), c: C_AMBER };
+  const newPage = first => {
+    page = pdf.addPage([PW, PH]); pages.push(page);
+    if (first) {
+      rect(0, PH - 112, PW, 112, C_NAVY); rect(0, PH - 116, PW, 4, rgb(0.96, 0.65, 0.14));
+      put('SignedChange', X, PH - 46, 24, B, C_WHITE); put(fr ? 'Dossier de modification signé' : 'Signed change record', X, PH - 62, 9.5, R, rgb(0.72, 0.82, 0.93));
+      putR(fr ? 'AVENANT' : 'CHANGE ORDER', PW - X, PH - 36, 8.5, B, rgb(0.72, 0.82, 0.93)); putR('#' + doc.coNo, PW - X, PH - 70, 32, B, C_WHITE);
+      const w = tw(status.t, 8, B) + 18; rect(X, PH - 98, w, 16, status.c); put(status.t, X + 9, PH - 93.5, 8, B, C_WHITE);
+      y = PH - 112 - 34;
+    } else {
+      rect(0, PH - 34, PW, 34, C_NAVY); put('SignedChange', X, PH - 22, 12, B, C_WHITE); putR((fr ? 'Avenant n°' : 'Change order #') + doc.coNo + '  |  ' + S(f.title).slice(0, 48), PW - X, PH - 21, 8.5, R, rgb(0.82, 0.88, 0.95));
+      y = PH - 34 - 28;
+    }
+  };
+  const ensure = h => { if (y - h < BOT) newPage(false); };
+  const h2 = (label, need = 0) => { ensure(need + 40); y -= 8; put(label, X, y, 8, B, C_BLUE); hline(X + tw(label, 8, B) + 8, X + W, y + 2.5); y -= 16; };
+  const kv = (label, value, x, w) => { // label above value; returns height used
+    put(label, x, y, 7, B, C_MUTE); let yy = y - 12; for (const l of wrap(B, value || K.none, 10.5, w)) { put(l, x, yy, 10.5, B, C_INK); yy -= 13.5; } return y - yy + 2;
+  };
+  newPage(true);
+
+  // title + meta
+  for (const l of wrap(B, f.title, 17, W)) { put(l, X, y, 17, B, C_NAVY); y -= 22; }
+  put((fr ? 'Date : ' : 'Date: ') + (f.date || '-') + (f.contractDate ? '   |   ' + (fr ? 'Accord initial : ' : 'Original agreement: ') + f.contractDate : ''), X, y, 9, R, C_MUTE); y -= 22;
+
+  // parties
+  const cw = (W - 16) / 2;
+  const card = (label, n, co, role, contact) => {
+    const ls = [{ t: n, s: 12.5, f: B, c: C_INK }];
+    wrap(R, [role, co].filter(Boolean).join(' - '), 9.5, cw - 26).filter(Boolean).forEach(t => ls.push({ t, s: 9.5, f: R, c: C_MUTE }));
+    wrap(R, contact, 9.5, cw - 26).filter(Boolean).forEach(t => ls.push({ t, s: 9.5, f: R, c: C_BLUE }));
+    return { label, ls, h: 30 + ls.reduce((a, l) => a + l.s + 4, 0) };
+  };
+  const c1 = card(K.from, f.biz, f.bizCo, f.bizRole, f.contact), c2 = card(K.to, f.client, f.clientCo, f.clientRole, f.clientContact), ch = Math.max(c1.h, c2.h);
+  ensure(ch + 10);
+  [[c1, X], [c2, X + cw + 16]].forEach(([c, x]) => {
+    rect(x, y - ch + 6, cw, ch, C_PANEL); rect(x, y - ch + 6, 3.5, ch, C_BLUE); put(c.label, x + 14, y - 8, 7.5, B, C_BLUE);
+    let yy = y - 24; for (const l of c.ls) { put(l.t, x + 14, yy, l.s, l.f, l.c); yy -= l.s + 4; }
+  });
+  y -= ch + 12;
+
+  // reference row
+  const cols = [[K.job, f.job || '-'], [K.agr, f.contractDate || K.none], [K.chg, f.date || '-']], tcw = (W - 24) / 3;
+  ensure(50); let rh = 0; cols.forEach(([a, b], i) => { rh = Math.max(rh, kv(a, b, X + i * (tcw + 12), tcw)); }); y -= rh + 8;
+
+  // agreed change
+  h2(K.what);
+  for (const l of wrap(R, f.desc, 10.5, W - 16)) { ensure(18); rect(X, y - 4.5, 2.5, 15, C_LINE); put(l, X + 12, y, 10.5, R, C_INK); y -= 15; }
+  y -= 6;
+
+  // pricing
+  const a = amounts(f), cur = f.currency;
+  h2(K.price);
+  ensure(60); rect(X, y - 6, W, 20, C_NAVY); put(K.dsc, X + 10, y, 7.5, B, C_WHITE); putR(K.amt + (cur ? ' (' + cur + ')' : ''), X + W - 10, y, 7.5, B, C_WHITE); y -= 24;
+  const money = (n, sign) => (sign && n > 0 ? '+' : n < 0 ? '-' : '') + Math.abs(n).toFixed(2);
+  const trow = (label, value, o = {}) => { ensure(22); put(label, X + 10 + (o.ind || 0), y, o.bold ? 10.5 : 10, o.bold ? B : R, o.color || C_INK); putR(value, X + W - 10, y, o.bold ? 10.5 : 10, o.bold ? B : R, o.color || C_INK); hline(X, X + W, y - 7); y -= 21; };
+  if (f.lines && f.lines.length) for (const l of f.lines) trow(wrap(R, l.d, 10, W - 140)[0], money(num(l.a), true), { ind: 8, color: C_MUTE });
+  if (a.orig != null) trow(L.orig, money(a.orig));
+  trow(L[f.priceDir || 'inc'], money(a.ch, true), { bold: !a.rate });
+  if (a.rate) { trow(`${L.tax} (${a.rate}%)`, money(a.tax, true)); trow(L.chtot, money(a.tot, true), { bold: true }); }
+  y -= 4; ensure(40); const finalLabel = a.newTotal != null ? L.newtot : L.agreed.replace(/[: ]+$/, '').trim(), finalVal = a.newTotal != null ? a.newTotal : a.tot;
+  rect(X, y - 10, W, 30, C_BLUE); put(finalLabel, X + 12, y, 11, B, C_WHITE); putR((cur ? cur + ' ' : '') + money(finalVal, a.newTotal == null), X + W - 12, y, 13, B, C_WHITE); y -= 38;
+
+  // schedule + payment
+  const sch = [], pay = [];
+  if (f.newDate) sch.push([L.newDate, f.newDate]); if (f.newDate || +f.daysAdded) sch.push([K.days, String(+f.daysAdded || 0)]);
+  if (f.payTerms) pay.push([L.due, f.payTerms === 'custom' ? f.payCustom : L.terms[f.payTerms]]); if (f.payMethod) pay.push([L.method, f.payMethod]);
+  if (sch.length || pay.length) {
+    const rows = Math.max(sch.length, pay.length), bh = 28 + rows * 30; ensure(bh + 16);
+    [[K.sch, sch, X], [K.pay, pay, X + cw + 16]].forEach(([t, items, x]) => {
+      box(x, y - bh + 8, cw, bh, C_LINE); put(t, x + 12, y - 8, 7.5, B, C_BLUE); let yy = y - 26;
+      if (!items.length) put(K.none, x + 12, yy, 9.5, R, C_MUTE);
+      for (const [k, v] of items) { put(k, x + 12, yy, 7, B, C_MUTE); put(wrap(B, v || '-', 10, cw - 24)[0], x + 12, yy - 12, 10, B, C_INK); yy -= 30; }
+    }); y -= bh + 10;
+  }
+
+  // agreement statement
+  const at = wrap(R, doc.agreeText, 9.5, W - 28); h2(K.agree, at.length * 13 + 24);
+  rect(X, y - at.length * 13 - 6, W, at.length * 13 + 16, C_PANEL); rect(X, y - at.length * 13 - 6, 3.5, at.length * 13 + 16, C_BLUE);
+  for (const l of at) { put(l, X + 16, y, 9.5, R, C_INK); y -= 13; } y -= 16;
+
+  // signatures
+  h2(K.sigs, 140);
+  const sb = async (label, name, dataUrl, when, x) => {
+    const bh = 124; box(x, y - bh + 8, cw, bh, C_LINE); put(label.toUpperCase(), x + 12, y - 8, 7, B, C_MUTE);
+    const tag = when ? K.signedTag : K.pending, tc = when ? C_GREEN : C_AMBER, tg = tw(tag, 7, B) + 12; rect(x + cw - tg - 10, y - 13, tg, 13, tc); put(tag, x + cw - tg - 4, y - 9.5, 7, B, C_WHITE);
+    if (dataUrl) { const img = await pdf.embedPng(b64bytes(dataUrl)); const s = Math.min((cw - 24) / img.width, 52 / img.height); page.drawImage(img, { x: x + 12, y: y - 78, width: img.width * s, height: img.height * s }); }
+    hline(x + 12, x + cw - 12, y - 82, C_MUTE, 0.8);
+    put(wrap(B, name, 10.5, cw - 24)[0], x + 12, y - 96, 10.5, B, C_INK);
+    put(when ? L.signed + when.replace('T', ' ').slice(0, 16) + ' UTC' : L.notyet, x + 12, y - 109, 8, R, C_MUTE);
+  };
+  await sb(L.sigC, f.biz, doc.creatorSig, doc.created, X);
+  await sb(L.sigO, doc.signerName || f.client, doc.otherSig, doc.signedAt, X + cw + 16);
+  y -= 138;
+
+  // verification panel
+  const verifyUrl = (opts.site || 'https://signedchange.com') + '/verify.html?id=' + doc.id, ut = s => s ? s.replace('T', ' ').slice(0, 19) + ' UTC' : '';
+  const info = [[K.doc, doc.id], [K.created, ut(doc.created)]];
+  info.push([K.method, doc.mode === 'remote' ? K.remote : K.person]);
+  if (doc.signedAt) info.push([K.osigned, ut(doc.signedAt) + (doc.signerTyped ? ' - ' + K.typed : '')]);
+  if (doc.declinedAt) info.push([K.declined, ut(doc.declinedAt)]);
+  if (doc.creatorIpHash) info.push([K.tagc, doc.creatorIpHash.slice(0, 16)]);
+  if (doc.signerIpHash) info.push([K.tags, doc.signerIpHash.slice(0, 16)]);
+  const hs = [[K.fp, doc.hash], [K.cs, doc.creatorSigHash], [K.os, doc.otherSigHash], [K.fin, doc.finalHash]].filter(h => h[1]);
+  (doc.atts || []).forEach((t, i) => hs.push([`Attachment ${i + 1} (${t.type}, ${Math.round(t.size / 1024)} KB)`, t.hash]));
+  const tx = X + 112, tww = W - 124, ph = Math.max(118, 26 + info.length * 12 + hs.length * 18 + 20);
+  h2(K.ver, ph + 6);
+  rect(X, y - ph + 8, W, ph, C_PANEL);
+  const qr = qrcode(0, 'M'); qr.addData(verifyUrl); qr.make(); const n = qr.getModuleCount(), Q = 84 / n, qx = X + 14, qy = y - 94;
+  rect(qx - 5, qy - 5, 94, 94, C_WHITE);
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) page.drawRectangle({ x: qx + c * Q, y: qy + (n - 1 - r) * Q, width: Q + 0.05, height: Q + 0.05, color: rgb(0, 0, 0) });
+  put(K.verify.toUpperCase(), qx - 5, qy - 16, 6.5, B, C_BLUE); put(L.scan, qx - 5, qy - 25, 6.5, R, C_MUTE);
+  let ty = y - 8; for (const [k, v] of info) { put(k + ':', tx, ty, 7.5, B, C_MUTE); put(wrap(R, v, 7.5, tww - 100)[0], tx + 100, ty, 7.5, R, C_INK); ty -= 12; }
+  ty -= 6; for (const [k, v] of hs) { put(k, tx, ty, 6.5, B, C_MUTE); put(v, tx, ty - 8.5, 6.4, M, C_INK); ty -= 18; }
+  put(verifyUrl, tx, ty - 2, 7.5, B, C_BLUE); y -= ph + 6;
+
+  // attachment pages
+  if (opts.atts && opts.atts.length) {
+    for (let i = 0; i < opts.atts.length; i++) {
+      const d = opts.atts[i]; if (!d) continue; newPage(false);
+      put(L.att + (i + 1) + ' - ' + f.title.slice(0, 60), X, y, 12, B, C_NAVY); y -= 14; put('SHA-256: ' + (doc.atts[i] && doc.atts[i].hash || ''), X, y, 6.8, M, C_MUTE); y -= 12;
+      try { const img = d.startsWith('data:image/png') ? await pdf.embedPng(b64bytes(d)) : await pdf.embedJpg(b64bytes(d));
+        const s = Math.min(W / img.width, (y - BOT) / img.height, 1.5); page.drawImage(img, { x: X, y: y - 10 - img.height * s, width: img.width * s, height: img.height * s }); } catch { put('(image could not be rendered)', X, y, 9, R, C_MUTE); }
+    }
+  }
+  // footers
+  const total = pages.length;
+  pages.forEach((p, i) => {
+    page = p; hline(X, X + W, 50);
+    put(K.doc + ': ' + doc.id, X, 38, 7, R, C_MUTE); const pg = `${K.page} ${i + 1} ${K.of} ${total}`; put(pg, PW / 2 - tw(pg, 7) / 2, 38, 7, R, C_MUTE); putR(host, X + W, 38, 7, B, C_BLUE);
+    if (doc.tier === 'free') { rect(0, 0, PW, 26, rgb(0.93, 0.96, 1)); const m = 'Made with SignedChange - try free at ' + host; put(m, PW / 2 - tw(m, 9.5, B) / 2, 9, 9.5, B, C_BLUE); }
+    else { rect(X + W - 22, 22, 22, 10, rgb(0.96, 0.65, 0.14)); put('PRO', X + W - 17, 24.5, 6, B, rgb(0.35, 0.23, 0)); }
+    if (opts.sample) page.drawText('SAMPLE', { x: 130, y: 330, size: 130, font: B, color: rgb(0.9, 0.9, 0.9), opacity: 0.55, rotate: { type: 'degrees', angle: 35 } });
+  });
+  return pdf.save();
+}
+
 export async function renderPdf(doc, opts = {}) {
+  if (doc.v === 3) return renderPdfPro(doc, opts);
   const pdf = await PDFDocument.create();
   const f = doc.fields, v3 = doc.v === 3, L = T[v3 && f.lang === 'fr' ? 'fr' : 'en'];
   pdf.setTitle(pdfSafe(f.title)); pdf.setCreator('SignedChange'); pdf.setProducer('SignedChange');

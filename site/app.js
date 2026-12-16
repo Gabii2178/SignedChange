@@ -60,8 +60,9 @@ function ferr(id,t){const el=$(id),e=$(id+'-e');if(el){el.setAttribute('aria-inv
 // ---- draft autosave ----
 let dT=0,loading=true;function draft(){if(loading)return;clearTimeout(dT);dT=setTimeout(()=>{try{localStorage.setItem(DK,JSON.stringify({...read(),at:Date.now()}));$('draftNote').textContent='Draft saved on this device.'}catch(e){}},600)}
 function read(){const f={};FK.forEach(k=>f[k]=($(k).value||'').trim());f.lines=lines();return f}
-$('clearDraft').addEventListener('click',()=>{if(!confirm('Clear the form and the saved draft?'))return;localStorage.removeItem(DK);['title','job','desc','client','clientCo','clientRole','clientContact','contractDate','origAmount','price','taxRate','newDate','payCustom','payMethod'].forEach(k=>$(k).value='');
- $('title').value='Signed Change Record';$('daysAdded').value='0';$('priceDir').value='inc';$('payTerms').value='';setLines([]);$('date').valueAsDate=new Date();photos=[];thumbs();me.clear();other.clear();clearErr();sync();$('draftNote').textContent='Draft cleared.'});
+function resetForm(note){localStorage.removeItem(DK);['title','job','desc','client','clientCo','clientRole','clientContact','contractDate','origAmount','price','taxRate','newDate','payCustom','payMethod'].forEach(k=>$(k).value='');
+ $('title').value='Signed Change Record';$('daysAdded').value='0';$('daysAdded').readOnly=false;$('priceDir').value='inc';$('payTerms').value='';setLines([]);$('date').valueAsDate=new Date();photos=[];thumbs();me.clear();other.clear();clearErr();sync();$('draftNote').textContent=note||''}
+$('clearDraft').addEventListener('click',()=>{if(!confirm('Clear the form and the saved draft?'))return;resetForm('Draft cleared.')});
 document.querySelectorAll('#formbox input,#formbox textarea,#formbox select').forEach(e=>{if(e.id!=='tpl'&&e.type!=='file')e.addEventListener('input',()=>{if(e.getAttribute('aria-invalid')){e.removeAttribute('aria-invalid');const x=$(e.id+'-e');if(x)x.textContent=''}sync();if(['job','desc','payCustom'].includes(e.id))hilite()})});
 // ---- photos (compressed in the browser) ----
 let photos=[];
@@ -152,7 +153,7 @@ $('gen').addEventListener('click',async()=>{msg('');clearErr();const mode=modeSe
  try{await ensure();const j=await api('/doc/create',{method:'POST',body:JSON.stringify({v:3,tz:TZ,fields:f,creatorSig:me.url(),mode,otherSig:mode==='inperson'?other.url():undefined,attachments:photos.length?photos:undefined})});
   if(j._s===402){msg(j.message||'Free limit reached.');$('buy').scrollIntoView({behavior:'smooth'})}
   else if(!j.ok){if(j.field&&$(j.field))ferr(j.field,j.error);else msg(j.error||'Something went wrong. Please try again.');if(j.placeholders)hilite()}
-  else{if(window.scTrack)scTrack('doc_created',{method:mode});localStorage.removeItem(DK);photos=[];thumbs();$('draftNote').textContent='';toast('Created CO #'+j.coNo+'.');
+  else{if(window.scTrack)scTrack('doc_created',{method:mode});resetForm('');toast('Created CO #'+j.coNo+'.');
    if(j.signUrl){const l=links();l[j.id]=j.signUrl;localStorage.setItem(LK,JSON.stringify(l));await refresh();showShare(j.signUrl,f.client,j.id)}else{$('share').hidden=true;await dl(j.id);await refresh()}}}
  catch(e){msg(e.message||'Network error, please try again.')}
  g.disabled=false;g.textContent=mode==='inperson'?'Create signed PDF':'Create & get signing link'});
@@ -211,3 +212,8 @@ $('usekey').addEventListener('click',async()=>{const v=$('newkey').value.trim(),
   rmsg('Payment not confirmed yet. If you paid, wait a few minutes and reload, or use "Restore Pro" with your PayPal transaction ID.')}
  else{await refresh();const sid=localStorage.getItem(SK);if(sid&&state&&!state.pro)await claimSub(sid,1).catch(()=>{})}}catch(e){}})();
 })();
+
+/* Days are worked out from the two dates; typing is only needed if a date is missing. */
+(function(){const cd=$('contractDate'),nd=$('newDate'),da=$('daysAdded');
+ const calc=()=>{if(!cd.value||!nd.value){da.readOnly=false;return}const n=Math.round((Date.parse(nd.value+'T00:00:00Z')-Date.parse(cd.value+'T00:00:00Z'))/864e5);if(isFinite(n)&&Math.abs(n)<=3650){da.value=String(n);da.readOnly=true;da.dispatchEvent(new Event('input',{bubbles:true}))}};
+ cd.addEventListener('input',calc);nd.addEventListener('input',calc);cd.addEventListener('change',calc);nd.addEventListener('change',calc);calc()})();
