@@ -5,6 +5,8 @@
   "observability": { "enabled": true },
   "vars": {
     "CURRENCY": "USD",
+    "FOUNDING_CAP": "20",
+    "FOUNDING_PLAN_ID": "P-76K50512PT404835GNMRABMI",
     "PAYPAL_API": "https://api-m.paypal.com",
     "PAYPAL_CLIENT_ID": "BAAi-lz10cQgfYEl5iTOYjSX4nNOxG3GhSGsyIfH93vIW66lG7hCQ-GO3jqb1FY5XWKnIHbcfAMkqKy868",
     "PAYPAL_VERIFY_URL": "https://ipnpb.paypal.com/cgi-bin/webscr",
